@@ -58,6 +58,9 @@ jobs:
           find Cores -name pngpriv.h -type f | while IFS= read -r f; do perl -i -pe 's/#\s*include <fp\.h>/#      include <math.h>/' "$f"; echo "고침: $f"; done
           # 옛 zlib: 새 SDK 는 TARGET_OS_MAC 을 늘 정의해 Byte 타입이 빠짐 → MACOS 만 보게
           find Cores -name zconf.h -type f -print0 | xargs -0 grep -l '!defined(MACOS) && !defined(TARGET_OS_MAC)' | while IFS= read -r f; do perl -i -pe 's/#if !defined\(MACOS\) && !defined\(TARGET_OS_MAC\)/#if !defined(MACOS)/' "$f"; echo "고침: $f"; done
+          # 새 Swift 는 제네릭 Base 를 거쳐 중첩 타입(Base.Event)을 못 찾음 → GameImporter.Event 로 직접
+          perl -i -pe 's/var events: Observable<Base\.Event>/var events: Observable<GameImporter.Event>/' Provenance/Utilities/PVGameLibraryUpdatesController.swift
+          grep -n "var events: Observable<" Provenance/Utilities/PVGameLibraryUpdatesController.swift
           # iOS 14 전용 타입을 쓰는 프로토콜 속성 3개에 사용 가능 표시(새 Swift 가 오류로 봄)
           perl -i -pe 's/^(\s*)(var (?:keyChangedHandler: GCKeyboardValueChangedHandler|mouseMovedHandler: GCMouseMoved|touchedChangedHandler: GCControllerButtonTouchedChangedHandler)\?)/$1\@available(iOS 14.0, tvOS 14.0, *)\n$1$2/' PVSupport/Sources/PVSupport/EmulatorCore/Features/Controls.swift
           grep -n -B1 -E "keyChangedHandler|mouseMovedHandler|touchedChangedHandler" PVSupport/Sources/PVSupport/EmulatorCore/Features/Controls.swift
