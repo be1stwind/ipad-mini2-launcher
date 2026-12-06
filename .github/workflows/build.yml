@@ -43,11 +43,14 @@ jobs:
           p='Provenance.xcodeproj/project.pbxproj'; s=open(p).read()
           s=re.sub(r'(repositoryURL = "https://github.com/microsoft/appcenter-sdk-apple.git";\s*requirement = \{\s*kind = )upToNextMinorVersion;(\s*minimumVersion = )4\.3\.0;', r'\1exactVersion;\g<2>5.0.6;', s); open(p,'w').write(s)
           print('pbxproj 5.0.6' if 'minimumVersion = 5.0.6' in s else 'pbxproj 못 고침')
+          import json
           for f in glob.glob('**/Package.resolved', recursive=True):
-              t=open(f).read()
-              if '25f64229373de97ff3920941cd52203193e5d8be' in t:
-                  t=t.replace('25f64229373de97ff3920941cd52203193e5d8be','9308921a2f6ef828cf9fae898ea4f080a81cdf11').replace('"version": "4.3.0"','"version": "5.0.6"').replace('"version" : "4.3.0"','"version" : "5.0.6"')
-                  open(f,'w').write(t); print('resolved', f)
+              d=json.load(open(f))
+              if d.get('version')!=1: continue
+              pins=d['object']['pins']; n=len(pins)
+              d['object']['pins']=[x for x in pins if not any(k in x['repositoryURL'] for k in ('appcenter-sdk-apple','PLCrashReporter'))]
+              if len(d['object']['pins'])!=n:
+                  json.dump(d,open(f,'w'),indent=2); print('resolved 에서 AppCenter·PLCrashReporter 고정 풀기', f)
           PY
       - name: 서명 없이 빌드
         run: |
