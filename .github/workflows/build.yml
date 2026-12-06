@@ -61,6 +61,9 @@ jobs:
           # 새 Swift 는 제네릭 Base 를 거쳐 중첩 타입(Base.Event)을 못 찾음 → GameImporter.Event 로 직접
           perl -i -pe 's/var events: Observable<Base\.Event>/var events: Observable<GameImporter.Event>/' Provenance/Utilities/PVGameLibraryUpdatesController.swift
           grep -n "var events: Observable<" Provenance/Utilities/PVGameLibraryUpdatesController.swift
+          # 「Script: Set Build Number」 단계가 새 Xcode 에서 복사 단계와 순서가 꼬임(Cycle) → 단계 목록에서만 뺌(빌드 번호만 안 적힘)
+          perl -i -ne 'print unless /^\t{4}[0-9A-F]{24} \/\* Script: Set Build Number \*\/,$/' Provenance.xcodeproj/project.pbxproj
+          grep -c "Script: Set Build Number \*/,$" Provenance.xcodeproj/project.pbxproj || echo "단계 목록에서 뺌"
           # iOS 14 전용 타입을 쓰는 프로토콜 속성 3개에 사용 가능 표시(새 Swift 가 오류로 봄)
           perl -i -pe 's/^(\s*)(var (?:keyChangedHandler: GCKeyboardValueChangedHandler|mouseMovedHandler: GCMouseMoved|touchedChangedHandler: GCControllerButtonTouchedChangedHandler)\?)/$1\@available(iOS 14.0, tvOS 14.0, *)\n$1$2/' PVSupport/Sources/PVSupport/EmulatorCore/Features/Controls.swift
           grep -n -B1 -E "keyChangedHandler|mouseMovedHandler|touchedChangedHandler" PVSupport/Sources/PVSupport/EmulatorCore/Features/Controls.swift
