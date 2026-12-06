@@ -52,6 +52,10 @@ jobs:
               if len(d['object']['pins'])!=n:
                   json.dump(d,open(f,'w'),indent=2); print('resolved 에서 AppCenter·PLCrashReporter 고정 풀기', f)
           PY
+      - name: 패키지 맞추기 따로 돌려 오류 보기
+        run: |
+          cd Provenance
+          xcodebuild -resolvePackageDependencies -workspace Provenance.xcworkspace -scheme Provenance 2>&1 | tee ../resolve.log | tail -40 || true
       - name: 서명 없이 빌드
         run: |
           cd Provenance
@@ -89,4 +93,5 @@ jobs:
             submodule.log
             submodule_missing.txt
             patched_projects.txt
+            resolve.log
           if-no-files-found: ignore
