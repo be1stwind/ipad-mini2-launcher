@@ -27,9 +27,14 @@ jobs:
       - name: 옛 32비트 ARM 전용 컴파일 옵션 빼기(-mno-thumb·-mfpu=neon, 새 clang 이 arm64 에서 거부)
         run: |
           cd Provenance
-          grep -rlE -- '"-mno-thumb",|"-mfpu=neon",| -mfpu=neon' . --include=project.pbxproj --include=*.xcconfig | tee ../patched_projects.txt
-          while read f; do sed -i '' -E '/^[[:space:]]*"-mno-thumb",[[:space:]]*$/d; /^[[:space:]]*"-mfpu=neon",[[:space:]]*$/d; s/ -mfpu=neon//g' "$f"; done < ../patched_projects.txt
-          grep -rnE -- 'mno-thumb|mfpu=' . --include=project.pbxproj --include=*.xcconfig || echo "남은 것 없음"
+          find . \( -name project.pbxproj -o -name '*.xcconfig' \) -type f -print0 | xargs -0 grep -lE -- 'mno-thumb|mfpu=neon' > ../patched_projects.txt || true
+          cat ../patched_projects.txt
+          while IFS= read -r f; do
+            perl -i -ne 'print unless /^\s*"-mno-thumb",\s*$/ || /^\s*"-mfpu=neon",\s*$/' "$f"
+            perl -i -pe 's/ -mfpu=neon\b//g' "$f"
+          done < ../patched_projects.txt
+          echo "--- 남은 것:"
+          find . \( -name project.pbxproj -o -name '*.xcconfig' \) -type f -print0 | xargs -0 grep -nE -- 'mno-thumb|mfpu=neon' || echo "없음"
       - name: 서명 없이 빌드
         run: |
           cd Provenance
