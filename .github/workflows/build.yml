@@ -56,6 +56,9 @@ jobs:
         run: |
           cd Provenance
           find Cores -name pngpriv.h -type f | while IFS= read -r f; do perl -i -pe 's/#\s*include <fp\.h>/#      include <math.h>/' "$f"; echo "고침: $f"; done
+          # iOS 14 전용 타입을 쓰는 프로토콜 속성 3개에 사용 가능 표시(새 Swift 가 오류로 봄)
+          perl -i -pe 's/^(\s*)(var (?:keyChangedHandler: GCKeyboardValueChangedHandler|mouseMovedHandler: GCMouseMoved|touchedChangedHandler: GCControllerButtonTouchedChangedHandler)\?)/$1\@available(iOS 14.0, tvOS 14.0, *)\n$1$2/' PVSupport/Sources/PVSupport/EmulatorCore/Features/Controls.swift
+          grep -n -B1 -E "keyChangedHandler|mouseMovedHandler|touchedChangedHandler" PVSupport/Sources/PVSupport/EmulatorCore/Features/Controls.swift
       - name: 패키지 맞추기 따로 돌려 오류 보기
         run: |
           cd Provenance
