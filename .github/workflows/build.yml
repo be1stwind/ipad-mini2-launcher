@@ -66,7 +66,7 @@ jobs:
           set -o pipefail
           xcodebuild -workspace Provenance.xcworkspace -scheme Provenance -configuration Release \
             -sdk iphoneos -destination "generic/platform=iOS" -skipPackagePluginValidation \
-            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO SUPPORTS_MACCATALYST=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO SUPPORTS_MACCATALYST=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO IPHONEOS_DEPLOYMENT_TARGET=12.0 \
             WARNING_CFLAGS='$(inherited) -Wno-error=implicit-function-declaration -Wno-error=incompatible-function-pointer-types -Wno-error=int-conversion' \
             CONFIGURATION_BUILD_DIR="$PWD/build" 2>&1 | tee ../build.log
       - name: 확인·가짜 서명·ipa
