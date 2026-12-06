@@ -35,14 +35,14 @@ jobs:
           done < ../patched_projects.txt
           echo "--- 남은 것:"
           find . \( -name project.pbxproj -o -name '*.xcconfig' \) -type f -print0 | xargs -0 grep -nE -- 'mno-thumb|mfpu=neon' || echo "없음"
-      - name: AppCenter 4.3.0 → 5.0.6 (4.3.0 은 새 Xcode 에서 머리 파일을 못 찾음, 5.0.6 도 최소 iOS 11)
+      - name: AppCenter 4.3.0 → 4.4.3 (4.3.0 은 새 Xcode 에서 머리 파일을 못 찾음, 4.4.3 은 경로를 직접 적음·최소 iOS 9)
         run: |
           cd Provenance
           python3 - <<'PY'
           import re,glob
           p='Provenance.xcodeproj/project.pbxproj'; s=open(p).read()
-          s=re.sub(r'(repositoryURL = "https://github.com/microsoft/appcenter-sdk-apple.git";\s*requirement = \{\s*kind = )upToNextMinorVersion;(\s*minimumVersion = )4\.3\.0;', r'\1exactVersion;\g<2>5.0.6;', s); open(p,'w').write(s)
-          print('pbxproj 5.0.6' if 'minimumVersion = 5.0.6' in s else 'pbxproj 못 고침')
+          s=re.sub(r'(repositoryURL = "https://github.com/microsoft/appcenter-sdk-apple.git";\s*requirement = \{\s*kind = )upToNextMinorVersion;(\s*X', s); open(p,'w').write(s)
+          print('pbxproj 4.4.3' if 'minimumVersion = 4.4.3' in s else 'pbxproj 못 고침')
           import json
           for f in glob.glob('**/Package.resolved', recursive=True):
               d=json.load(open(f))
