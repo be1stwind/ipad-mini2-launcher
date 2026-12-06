@@ -35,6 +35,20 @@ jobs:
           done < ../patched_projects.txt
           echo "--- 남은 것:"
           find . \( -name project.pbxproj -o -name '*.xcconfig' \) -type f -print0 | xargs -0 grep -nE -- 'mno-thumb|mfpu=neon' || echo "없음"
+      - name: AppCenter 4.3.0 → 5.0.6 (4.3.0 은 새 Xcode 에서 머리 파일을 못 찾음, 5.0.6 도 최소 iOS 11)
+        run: |
+          cd Provenance
+          python3 - <<'PY'
+          import re,glob
+          p='Provenance.xcodeproj/project.pbxproj'; s=open(p).read()
+          s=re.sub(r'(repositoryURL = "https://github.com/microsoft/appcenter-sdk-apple.git";\s*requirement = \{\s*kind = )upToNextMinorVersion;(\s*minimumVersion = )4\.3\.0;', r'\1exactVersion;\g<2>5.0.6;', s); open(p,'w').write(s)
+          print('pbxproj 5.0.6' if 'minimumVersion = 5.0.6' in s else 'pbxproj 못 고침')
+          for f in glob.glob('**/Package.resolved', recursive=True):
+              t=open(f).read()
+              if '25f64229373de97ff3920941cd52203193e5d8be' in t:
+                  t=t.replace('25f64229373de97ff3920941cd52203193e5d8be','9308921a2f6ef828cf9fae898ea4f080a81cdf11').replace('"version": "4.3.0"','"version": "5.0.6"').replace('"version" : "4.3.0"','"version" : "5.0.6"')
+                  open(f,'w').write(t); print('resolved', f)
+          PY
       - name: 서명 없이 빌드
         run: |
           cd Provenance
