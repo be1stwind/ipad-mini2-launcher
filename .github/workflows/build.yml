@@ -8,9 +8,7 @@ jobs:
       - name: 쓸 수 있는 Xcode 목록과 고르기(가장 낮은 판 — iOS 12 대상)
         run: |
           ls -d /Applications/Xcode*.app || true
-          X=""
-          [ -z "$X" ] && X=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)
-          echo "고른 Xcode: $X"; sudo xcode-select -s "$X/Contents/Developer"; xcodebuild -version; xcodebuild -showsdks | grep -i ios
+          xcode-select -p; xcodebuild -version; xcodebuild -showsdks | grep -i ios
       - name: 받기
         run: |
           git clone --branch 2.1.0 --depth 1 https://github.com/Provenance-Emu/Provenance.git
