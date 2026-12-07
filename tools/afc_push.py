@@ -71,6 +71,7 @@ def main():
     def cb(info, _):
         d = info.contents.dev
         if info.contents.msg != 1 or res: return
+        res['busy'] = True
         md.AMDeviceConnect(d); md.AMDeviceValidatePairing(d); md.AMDeviceStartSession(d)
         afc = V()
         rc = md.AMDeviceCreateHouseArrestService(d, S(bundle), None, ctypes.byref(afc))
@@ -82,9 +83,21 @@ def main():
                 res['sent'], res['skipped'] = push(afc, sys.argv[2], sys.argv[3])
             md.AFCConnectionClose(afc)
         md.AMDeviceStopSession(d); md.AMDeviceDisconnect(d)
-        cf.CFRunLoopStop(cf.CFRunLoopGetCurrent())
+        res.pop('busy', None)
     c = CB(cb); n = V()
-    md.AMDeviceNotificationSubscribe(c, 0, 0, None, ctypes.byref(n))
-    cf.CFRunLoopRunInMode(mode, 900.0, False)
+    # 와이파이 동기화로 붙은 기기도 찾게
+    cf.CFDictionaryCreateMutable.restype = V; cf.CFDictionaryCreateMutable.argtypes = [V, ctypes.c_long, V, V]
+    cf.CFDictionarySetValue.argtypes = [V, V, V]
+    kd = V.in_dll(cf, 'kCFTypeDictionaryKeyCallBacks'); vd = V.in_dll(cf, 'kCFTypeDictionaryValueCallBacks')
+    opts = cf.CFDictionaryCreateMutable(None, 0, ctypes.addressof(kd), ctypes.addressof(vd))
+    cf.CFDictionarySetValue(opts, S('NotificationOptionSearchForPairedDevices'), V.in_dll(cf, 'kCFBooleanTrue').value)
+    md.AMDeviceNotificationSubscribeWithOptions.argtypes = [CB, ctypes.c_uint, ctypes.c_uint, V, ctypes.POINTER(V), V]
+    md.AMDeviceNotificationSubscribeWithOptions(c, 0, 0, None, ctypes.byref(n), opts)
+    # 첫 신호를 30초 안에 못 받으면 기기 없음
+    deadline = 30.0
+    while not res and deadline > 0:
+        cf.CFRunLoopRunInMode(mode, 1.0, False); deadline -= 1
+    while res.get('busy'):
+        cf.CFRunLoopRunInMode(mode, 1.0, False)
     print(res or '기기 없음')
 main()

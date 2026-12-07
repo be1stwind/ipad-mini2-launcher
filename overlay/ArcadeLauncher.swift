@@ -1,25 +1,49 @@
 
-// MARK: - 방과후 오락실 (iPad mini 2, iOS 12, 1024x768pt 가로) — 말끔이 v1 (12/7)
-// 빌드 때 PVGameLibraryViewController.swift 끝에 붙는다(같은 모듈, 프로젝트 파일 수정 없음).
-// 재료: 앱 문서 폴더 Documents/오락실/ (모딩 세션 export_ipad.py 내보내기 통째로: games.json + images/ + systems/ + videos/)
-// 설계: 드라이브 23_스마트폰모딩/아이패드미니2/98_AI저장소/2026-12/오락실_재료/README_아이패드_화면설계.md
+// MARK: - 방과후 오락실 (iPad mini 2, iOS 12, 1024x768pt 가로) — 말끔이 v2 (12/7)
+// 빌드 때 PVGameLibraryViewController.swift 끝에 붙는다(같은 모듈, 프로젝트 파일 수정 없음). import ImageIO·CoreImage 는 빌드 단계가 파일 머리에 넣는다.
+// 재료: 앱 문서 폴더 Documents/오락실/ (모딩 세션 export_ipad.py 내보내기: games.json + images/ + systems/ [+ pad_profiles.json])
+// 설계: 드라이브 23_스마트폰모딩/아이패드미니2/98_AI저장소/2026-12/오락실_재료/README_아이패드_화면설계.md (★ 대표 추가 지시 포함)
+// 규칙: 그림은 비율 그대로(늘리기·찌그러뜨리기 금지), 패드가 있으면 패드 버튼 표시·패드 조작, 없으면 터치.
 
+// MARK: 배치 값(시안 확정 전 잠정 — 여기만 고치면 된다)
+
+enum ArcadeLayout {
+    static let topBar: CGFloat = 44
+    static let shelfHeight: CGFloat = 192
+    static let hintHeight: CGFloat = 26
+    static let coverHeight: CGFloat = 125      // 가운데 표지는 ×1.2 = 150
+    static let coverGap: CGFloat = 20
+    static let coverMinW: CGFloat = 70
+    static let coverMaxW: CGFloat = 200
+    static let textLeft: CGFloat = 32
+    static let titleSize: CGFloat = 39
+    static let lineSize: CGFloat = 18
+    static let descSize: CGFloat = 17
+    static let descWidth: CGFloat = 590
+    static let logoMax = CGSize(width: 310, height: 115)
+    static let fade: TimeInterval = 0.25
+    static let insertTime: TimeInterval = 1.2
+    static let gold = UIColor(red: 0.96, green: 0.78, blue: 0.42, alpha: 1)
+    static let green = UIColor(red: 0.18, green: 0.80, blue: 0.36, alpha: 1)
+    static let ink = UIColor(red: 0.04, green: 0.04, blue: 0.07, alpha: 1)
+}
 
 // MARK: 재료 읽기
 
 struct ArcadeSystem {
-    let id: String            // sfc
-    let name: String          // 슈퍼패미컴
-    let provenanceID: String  // com.provenance.snes
+    let id: String
+    let name: String
+    let provenanceID: String
     let images: [String: String]
 }
 
 struct ArcadeEntry {
     let game: PVGame
     let title: String
-    let line: String          // 장르 · 연도 · 제작사
+    let line: String
     let desc: String
-    let images: [String: String]   // 키 → 재료 폴더 안 상대 경로
+    let images: [String: String]
+    let sizes: [String: CGSize]
 }
 
 struct ArcadeTab {
@@ -56,6 +80,7 @@ final class ArcadeStore {
         for g in (obj["games"] as? [[String: Any]]) ?? [] {
             if let m = g["rom_md5"] as? String, !m.isEmpty { metaByMD5[m.uppercased()] = g }
             if let r = g["rom"] as? String { metaByRom[ArcadeStore.key(r)] = g }
+            if let r = g["rom_import_name"] as? String { metaByRom[ArcadeStore.key(r)] = g }
         }
     }
 
@@ -66,17 +91,22 @@ final class ArcadeStore {
     func entry(for g: PVGame) -> ArcadeEntry {
         let m = metaByMD5[g.md5Hash.uppercased()] ?? metaByRom[ArcadeStore.key(g.romPath)]
         var imgs: [String: String] = [:]
+        var sizes: [String: CGSize] = [:]
         for (k, v) in (m?["images"] as? [String: Any]) ?? [:] {
-            if let f = (v as? [String: Any])?["file"] as? String { imgs[k] = f }
+            guard let d = v as? [String: Any], let f = d["file"] as? String else { continue }
+            imgs[k] = f
+            if let s = d["size"] as? [Any], s.count == 2, let w = (s[0] as? NSNumber)?.doubleValue, let h = (s[1] as? NSNumber)?.doubleValue {
+                sizes[k] = CGSize(width: w, height: h)
+            }
         }
-        if let v = m?["video"] as? String { imgs["video"] = v }
-        else if let v = (m?["video"] as? [String: Any])?["file"] as? String { imgs["video"] = v }
+        if let v = m?["manual"] as? String { imgs["manual"] = v }
         let title = (m?["title"] as? String) ?? g.title
         let parts: [String] = [(m?["genre"] as? String) ?? (g.genres ?? ""),
                                (m?["year"] as? String) ?? (g.publishDate ?? ""),
                                (m?["maker"] as? String) ?? (g.publisher ?? g.developer ?? "")]
         let desc = (m?["desc"] as? String) ?? (g.gameDescription ?? "")
-        return ArcadeEntry(game: g, title: title, line: parts.filter { !$0.isEmpty }.joined(separator: " · "), desc: desc, images: imgs)
+        return ArcadeEntry(game: g, title: title, line: parts.filter { !$0.isEmpty }.joined(separator: " · "),
+                           desc: desc, images: imgs, sizes: sizes)
     }
 
     func url(_ rel: String?) -> URL? {
@@ -85,7 +115,7 @@ final class ArcadeStore {
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
 
-    // 그림은 화면 크기로 줄여 읽는다(RAM 1GB). maxPixel = 긴 변 픽셀.
+    // 그림을 화면 크기로 줄여 읽는다(RAM 1GB). 원본보다 크게 만들지 않는다.
     static func thumb(_ url: URL?, maxPixel: Int) -> UIImage? {
         guard let url = url, let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -93,7 +123,136 @@ final class ArcadeStore {
                                      kCGImageSourceShouldCacheImmediately: true,
                                      kCGImageSourceThumbnailMaxPixelSize: maxPixel]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        return UIImage(cgImage: cg, scale: 2, orientation: .up)
+        return UIImage(cgImage: cg, scale: UIScreen.main.scale, orientation: .up)
+    }
+}
+
+// MARK: 팩 그림 톤(한 곳에서만) — 노트20 팩 꽂기 연출과 같은 바랜 색
+
+enum PackTone {
+    static let context = CIContext(options: nil)
+    static func apply(_ img: UIImage?) -> UIImage? {
+        guard let img = img, let cg = img.cgImage else { return img }
+        var ci = CIImage(cgImage: cg)
+        if let f = CIFilter(name: "CIColorControls") {
+            f.setValue(ci, forKey: kCIInputImageKey)
+            f.setValue(0.82, forKey: kCIInputSaturationKey)
+            f.setValue(0.96, forKey: kCIInputContrastKey)
+            if let o = f.outputImage { ci = o }
+        }
+        if let f = CIFilter(name: "CISepiaTone") {
+            f.setValue(ci, forKey: kCIInputImageKey)
+            f.setValue(0.12, forKey: kCIInputIntensityKey)
+            if let o = f.outputImage { ci = o }
+        }
+        guard let out = context.createCGImage(ci, from: ci.extent) else { return img }
+        return UIImage(cgImage: out, scale: img.scale, orientation: .up)
+    }
+}
+
+// MARK: 비율 그대로 놓기
+
+enum ArcadeFit {
+    // box 안에 비율 그대로 가장 크게. bottom = 아래에 붙이기
+    static func rect(_ size: CGSize, in box: CGRect, bottom: Bool = false) -> CGRect {
+        guard size.width > 0, size.height > 0 else { return box }
+        let s = min(box.width / size.width, box.height / size.height)
+        let w = size.width * s, h = size.height * s
+        let x = box.midX - w / 2
+        let y = bottom ? box.maxY - h : box.midY - h / 2
+        return CGRect(x: x, y: y, width: w, height: h)
+    }
+}
+
+// MARK: 패드 (MFi — iOS 12 는 MFi 패드만 GameController 로 잡힌다)
+
+enum PadButton { case a, b, x, y, lb, rb, menu, left, right, up, down, r3, zoomIn, zoomOut }
+
+protocol ArcadePadTarget: AnyObject { func pad(_ b: PadButton) }
+
+final class ArcadePad {
+    static let shared = ArcadePad()
+    weak var target: ArcadePadTarget?
+    var onChange: (() -> Void)?
+    private var lastX: Float = 0, lastY: Float = 0, lastRY: Float = 0
+    var labels: [String: String] = ["a": "A", "b": "B", "x": "X", "y": "Y", "lb": "LB", "rb": "RB", "menu": "≡"]
+
+    init() {
+        NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in self?.attach(); self?.onChange?() }
+        NotificationCenter.default.addObserver(forName: .GCControllerDidDisconnect, object: nil, queue: .main) { [weak self] _ in self?.attach(); self?.onChange?() }
+        if let data = try? Data(contentsOf: ArcadeStore.root.appendingPathComponent("pad_profiles.json")),
+           let obj = (try? JSONSerialization.jsonObject(with: data, options: [])) as? [String: Any] {
+            let p = (obj["active"] as? String).flatMap { obj[$0] as? [String: Any] } ?? obj
+            for (k, v) in p { if let s = v as? String { labels[k] = s } else if let d = v as? [String: Any], let s = d["name"] as? String { labels[k] = s } }
+        }
+    }
+
+    var connected: Bool { return !GCController.controllers().isEmpty }
+    func name(_ k: String) -> String { return labels[k] ?? k.uppercased() }
+
+    // 오락실이 보일 때만 붙이고, 게임으로 넘어가기 전에 뗀다(에뮬 조작과 겹치지 않게)
+    func attach() {
+        detach()
+        guard target != nil, let c = GCController.controllers().first else { return }
+        let press: (PadButton) -> GCControllerButtonValueChangedHandler = { b in
+            return { [weak self] _, _, pressed in if pressed { DispatchQueue.main.async { self?.target?.pad(b) } } }
+        }
+        if let g = c.extendedGamepad {
+            g.buttonA.valueChangedHandler = press(.a)
+            g.buttonB.valueChangedHandler = press(.b)
+            g.buttonX.valueChangedHandler = press(.x)
+            g.buttonY.valueChangedHandler = press(.y)
+            g.leftShoulder.valueChangedHandler = press(.lb)
+            g.rightShoulder.valueChangedHandler = press(.rb)
+            g.dpad.valueChangedHandler = { [weak self] _, x, y in self?.stick(x, y) }
+            g.leftThumbstick.valueChangedHandler = { [weak self] _, x, y in self?.stick(x, y) }
+            g.rightThumbstick.valueChangedHandler = { [weak self] _, _, y in self?.rightStick(y) }
+            if #available(iOS 12.1, *) {
+                g.rightThumbstickButton?.valueChangedHandler = press(.r3)
+            }
+        } else if let g = c.gamepad {
+            g.buttonA.valueChangedHandler = press(.a)
+            g.buttonB.valueChangedHandler = press(.b)
+            g.buttonX.valueChangedHandler = press(.x)
+            g.buttonY.valueChangedHandler = press(.y)
+            g.leftShoulder.valueChangedHandler = press(.lb)
+            g.rightShoulder.valueChangedHandler = press(.rb)
+            g.dpad.valueChangedHandler = { [weak self] _, x, y in self?.stick(x, y) }
+        }
+        c.controllerPausedHandler = { [weak self] _ in DispatchQueue.main.async { self?.target?.pad(.menu) } }
+    }
+
+    func detach() {
+        for c in GCController.controllers() {
+            if let g = c.extendedGamepad {
+                for b in [g.buttonA, g.buttonB, g.buttonX, g.buttonY, g.leftShoulder, g.rightShoulder] { b.valueChangedHandler = nil }
+                g.dpad.valueChangedHandler = nil
+                g.leftThumbstick.valueChangedHandler = nil
+                g.rightThumbstick.valueChangedHandler = nil
+                if #available(iOS 12.1, *) { g.rightThumbstickButton?.valueChangedHandler = nil }
+            } else if let g = c.gamepad {
+                for b in [g.buttonA, g.buttonB, g.buttonX, g.buttonY, g.leftShoulder, g.rightShoulder] { b.valueChangedHandler = nil }
+                g.dpad.valueChangedHandler = nil
+            }
+            c.controllerPausedHandler = nil
+        }
+    }
+
+    private func stick(_ x: Float, _ y: Float) {
+        var fire: PadButton?
+        if x > 0.5 && lastX <= 0.5 { fire = .right }
+        if x < -0.5 && lastX >= -0.5 { fire = .left }
+        if y > 0.5 && lastY <= 0.5 { fire = .up }
+        if y < -0.5 && lastY >= -0.5 { fire = .down }
+        lastX = x; lastY = y
+        if let f = fire { DispatchQueue.main.async { self.target?.pad(f) } }
+    }
+    private func rightStick(_ y: Float) {
+        var fire: PadButton?
+        if y > 0.5 && lastRY <= 0.5 { fire = .zoomIn }
+        if y < -0.5 && lastRY >= -0.5 { fire = .zoomOut }
+        lastRY = y
+        if let f = fire { DispatchQueue.main.async { self.target?.pad(f) } }
     }
 }
 
@@ -105,10 +264,9 @@ final class ArcadeCoverCell: UICollectionViewCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.backgroundColor = UIColor(white: 0.14, alpha: 1)
-        contentView.layer.cornerRadius = 6
+        contentView.layer.cornerRadius = 4
         contentView.clipsToBounds = true
-        imageView.contentMode = .scaleAspectFill
-        imageView.clipsToBounds = true
+        imageView.contentMode = .scaleAspectFit     // 비율 그대로
         label.textColor = .white
         label.font = UIFont.boldSystemFont(ofSize: 13)
         label.numberOfLines = 4
@@ -123,7 +281,7 @@ final class ArcadeCoverCell: UICollectionViewCell {
         label.frame = contentView.bounds.insetBy(dx: 6, dy: 6)
     }
     func setChosen(_ on: Bool) {
-        contentView.layer.borderWidth = on ? 4 : 0
+        contentView.layer.borderWidth = on ? 3 : 0
         contentView.layer.borderColor = UIColor.white.cgColor
     }
 }
@@ -131,39 +289,38 @@ final class ArcadeCoverCell: UICollectionViewCell {
 // MARK: 가운데 칸이 크게 보이는 가로 줄 배치
 
 final class ArcadeShelfLayout: UICollectionViewFlowLayout {
-    static let small = CGSize(width: 90, height: 125)
-    static let gap: CGFloat = 22
     override init() {
         super.init()
         scrollDirection = .horizontal
-        itemSize = ArcadeShelfLayout.small
-        minimumLineSpacing = ArcadeShelfLayout.gap
+        minimumLineSpacing = ArcadeLayout.coverGap
     }
     required init?(coder: NSCoder) { fatalError() }
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool { return true }
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        guard let cv = collectionView, let attrs = super.layoutAttributesForElements(in: rect.insetBy(dx: -200, dy: 0)) else { return nil }
+        guard let cv = collectionView, let attrs = super.layoutAttributesForElements(in: rect.insetBy(dx: -250, dy: 0)) else { return nil }
         let mid = cv.contentOffset.x + cv.bounds.width / 2
         return attrs.map { a in
             let c = a.copy() as! UICollectionViewLayoutAttributes
             let d = min(abs(c.center.x - mid) / 120, 1)
-            let s = 1.2 - 0.2 * d   // 가운데 150pt, 나머지 125pt
+            let s = 1.2 - 0.2 * d
             c.transform = CGAffineTransform(scaleX: s, y: s)
             c.zIndex = Int(100 - d * 100)
             return c
         }
     }
     override func targetContentOffset(forProposedContentOffset p: CGPoint, withScrollingVelocity v: CGPoint) -> CGPoint {
-        guard let cv = collectionView else { return p }
-        let step = itemSize.width + minimumLineSpacing
-        let idx = round((p.x + cv.contentInset.left) / step)
-        return CGPoint(x: idx * step - cv.contentInset.left, y: p.y)
+        guard let cv = collectionView,
+              let attrs = super.layoutAttributesForElements(in: CGRect(x: p.x - cv.bounds.width, y: 0, width: cv.bounds.width * 3, height: cv.bounds.height)),
+              !attrs.isEmpty else { return p }
+        let mid = p.x + cv.bounds.width / 2
+        let best = attrs.min { abs($0.center.x - mid) < abs($1.center.x - mid) }!
+        return CGPoint(x: best.center.x - cv.bounds.width / 2, y: p.y)
     }
 }
 
 // MARK: 홈
 
-final class ArcadeViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
+final class ArcadeViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, ArcadePadTarget {
     weak var library: PVGameLibraryViewController?
     let store = ArcadeStore()
     var tabs: [ArcadeTab] = []
@@ -172,8 +329,10 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     var current = 0
     var token: NotificationToken?
     var clockTimer: Timer?
+    var launching = false
     let coverCache = NSCache<NSString, UIImage>()
 
+    let heroBlur = UIImageView()
     let heroView = UIImageView()
     let topShade = CAGradientLayer()
     let bottomShade = CAGradientLayer()
@@ -191,19 +350,23 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     let emptyLabel = UILabel()
     let menuButton = UIButton(type: .custom)
     var shelf: UICollectionView!
-
-    static let gold = UIColor(red: 0.96, green: 0.78, blue: 0.42, alpha: 1)
-    static let green = UIColor(red: 0.18, green: 0.80, blue: 0.36, alpha: 1)
+    var heroSize = CGSize.zero
 
     override var prefersStatusBarHidden: Bool { return true }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { return .landscape }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(red: 0.04, green: 0.04, blue: 0.07, alpha: 1)
+        view.backgroundColor = ArcadeLayout.ink
 
-        heroView.contentMode = .scaleAspectFill
-        heroView.clipsToBounds = true
+        heroBlur.contentMode = .scaleAspectFill
+        heroBlur.clipsToBounds = true
+        heroBlur.alpha = 0.45
+        view.addSubview(heroBlur)
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .dark))
+        blur.tag = 77
+        view.addSubview(blur)
+        heroView.contentMode = .scaleAspectFit
         view.addSubview(heroView)
         topShade.colors = [UIColor(white: 0, alpha: 0.75).cgColor, UIColor.clear.cgColor]
         bottomShade.colors = [UIColor.clear.cgColor, UIColor(white: 0, alpha: 0.85).cgColor]
@@ -216,9 +379,10 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         appLabel.textColor = .white
         view.addSubview(appLabel)
         tabBar.axis = .horizontal
-        tabBar.spacing = 6
+        tabBar.spacing = 4
+        tabBar.distribution = .fillProportionally
         view.addSubview(tabBar)
-        countLabel.font = UIFont.systemFont(ofSize: 17)
+        countLabel.font = UIFont.systemFont(ofSize: 16)
         countLabel.textColor = UIColor(white: 0.9, alpha: 1)
         countLabel.textAlignment = .right
         view.addSubview(countLabel)
@@ -229,13 +393,13 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
         logoView.contentMode = .scaleAspectFit
         view.addSubview(logoView)
-        titleLabel.font = UIFont.boldSystemFont(ofSize: 39)
+        titleLabel.font = UIFont.boldSystemFont(ofSize: ArcadeLayout.titleSize)
         titleLabel.textColor = .white
         titleLabel.adjustsFontSizeToFitWidth = true
         titleLabel.minimumScaleFactor = 0.6
-        lineLabel.font = UIFont.systemFont(ofSize: 18)
-        lineLabel.textColor = ArcadeViewController.gold
-        descLabel.font = UIFont.systemFont(ofSize: 17)
+        lineLabel.font = UIFont.systemFont(ofSize: ArcadeLayout.lineSize)
+        lineLabel.textColor = ArcadeLayout.gold
+        descLabel.font = UIFont.systemFont(ofSize: ArcadeLayout.descSize)
         descLabel.textColor = UIColor(white: 0.92, alpha: 1)
         descLabel.numberOfLines = 2
         descLabel.lineBreakMode = .byTruncatingTail
@@ -246,14 +410,12 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             l.layer.shadowOffset = .zero
             view.addSubview(l)
         }
-        playButton.setTitle("▶  시작", for: .normal)
         playButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 24)
         playButton.setTitleColor(.black, for: .normal)
-        playButton.backgroundColor = ArcadeViewController.green
+        playButton.backgroundColor = ArcadeLayout.green
         playButton.layer.cornerRadius = 25
         playButton.addTarget(self, action: #selector(play), for: .touchUpInside)
         view.addSubview(playButton)
-        packButton.setTitle("ⓘ  팩 구경", for: .normal)
         packButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 22)
         packButton.setTitleColor(.white, for: .normal)
         packButton.backgroundColor = UIColor(white: 0, alpha: 0.35)
@@ -263,7 +425,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         packButton.addTarget(self, action: #selector(openPack), for: .touchUpInside)
         view.addSubview(packButton)
 
-        shelfBack.backgroundColor = UIColor(red: 0.04, green: 0.04, blue: 0.07, alpha: 1)
+        shelfBack.backgroundColor = ArcadeLayout.ink
         view.addSubview(shelfBack)
         shelf = UICollectionView(frame: .zero, collectionViewLayout: ArcadeShelfLayout())
         shelf.backgroundColor = .clear
@@ -273,9 +435,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         shelf.dataSource = self
         shelf.delegate = self
         view.addSubview(shelf)
-        hintLabel.text = "손가락으로 밀어 고르기 · 가운데 표지를 누르면 시작 · ⓘ 로 팩 구경"
-        hintLabel.font = UIFont.systemFont(ofSize: 13)
-        hintLabel.textColor = UIColor(white: 0.75, alpha: 1)
+        hintLabel.font = UIFont.systemFont(ofSize: 14)
+        hintLabel.textColor = UIColor(white: 0.8, alpha: 1)
         view.addSubview(hintLabel)
         emptyLabel.text = "아직 게임이 없습니다.\n오른쪽 위 ☰ 를 눌러 원래 화면에서 게임을 넣어 주세요."
         emptyLabel.textColor = .white
@@ -289,10 +450,10 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         swl.direction = .left
         let swr = UISwipeGestureRecognizer(target: self, action: #selector(swipeSystem(_:)))
         swr.direction = .right
-        heroView.isUserInteractionEnabled = true
-        heroView.addGestureRecognizer(swl)
-        heroView.addGestureRecognizer(swr)
+        view.addGestureRecognizer(swl)
+        view.addGestureRecognizer(swr)
 
+        ArcadePad.shared.onChange = { [weak self] in self?.updateHint() }
         token = RomDatabase.sharedInstance.realm.objects(PVGame.self).observe { [weak self] change in
             if case .update = change { self?.reloadTabs() }
         }
@@ -301,9 +462,16 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        launching = false
         clockTimer?.invalidate()
         clockTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.updateCount() }
         updateCount()
+    }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if presentedViewController == nil { ArcadePad.shared.target = self }
+        ArcadePad.shared.attach()
+        updateHint()
     }
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
@@ -316,33 +484,50 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         coverCache.removeAllObjects()
     }
 
+    var heroBox: CGRect {
+        let w = view.bounds.width, h = view.bounds.height
+        return CGRect(x: 0, y: 0, width: w, height: h - ArcadeLayout.shelfHeight)
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let w = view.bounds.width, h = view.bounds.height
-        let heroH = min(h - 192, w * 9 / 16)
-        heroView.frame = CGRect(x: 0, y: 0, width: w, height: heroH)
+        let box = heroBox
+        heroBlur.frame = box
+        view.viewWithTag(77)?.frame = box
+        layoutHero()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         topShade.frame = CGRect(x: 0, y: 0, width: w, height: 90)
-        bottomShade.frame = CGRect(x: 0, y: 0, width: w, height: heroH)
+        bottomShade.frame = box
         CATransaction.commit()
-        appLabel.frame = CGRect(x: 24, y: 12, width: 140, height: 30)
-        tabBar.frame = CGRect(x: 180, y: 10, width: w - 180 - 200, height: 34)
-        countLabel.frame = CGRect(x: w - 200, y: 12, width: 140, height: 30)
-        menuButton.frame = CGRect(x: w - 52, y: 8, width: 40, height: 36)
-        let baseY = heroH - 250
-        logoView.frame = CGRect(x: 32, y: max(60, baseY - 125), width: 310, height: 115)
-        titleLabel.frame = CGRect(x: 32, y: baseY, width: 700, height: 48)
-        lineLabel.frame = CGRect(x: 32, y: baseY + 52, width: 700, height: 24)
-        descLabel.frame = CGRect(x: 32, y: baseY + 82, width: 590, height: 48)
-        playButton.frame = CGRect(x: 32, y: baseY + 145, width: 180, height: 50)
-        packButton.frame = CGRect(x: 228, y: baseY + 145, width: 190, height: 50)
-        shelfBack.frame = CGRect(x: 0, y: heroH, width: w, height: h - heroH)
-        shelf.frame = CGRect(x: 0, y: heroH, width: w, height: h - heroH - 24)
-        let inset = (w - ArcadeShelfLayout.small.width) / 2
-        shelf.contentInset = UIEdgeInsets(top: 0, left: inset, bottom: 0, right: inset)
-        hintLabel.frame = CGRect(x: 24, y: h - 24, width: w - 48, height: 20)
+        appLabel.frame = CGRect(x: 20, y: 7, width: 130, height: 30)
+        tabBar.frame = CGRect(x: 160, y: 5, width: w - 160 - 190, height: 34)
+        countLabel.frame = CGRect(x: w - 190, y: 7, width: 135, height: 30)
+        menuButton.frame = CGRect(x: w - 50, y: 3, width: 40, height: 38)
+        let L = ArcadeLayout.textLeft
+        let baseY = box.height - 245
+        logoView.frame = CGRect(x: L, y: max(ArcadeLayout.topBar + 12, baseY - ArcadeLayout.logoMax.height - 10),
+                                width: ArcadeLayout.logoMax.width, height: ArcadeLayout.logoMax.height)
+        titleLabel.frame = CGRect(x: L, y: baseY, width: 720, height: 48)
+        lineLabel.frame = CGRect(x: L, y: baseY + 52, width: 720, height: 24)
+        descLabel.frame = CGRect(x: L, y: baseY + 82, width: ArcadeLayout.descWidth, height: 46)
+        playButton.frame = CGRect(x: L, y: baseY + 142, width: 190, height: 50)
+        packButton.frame = CGRect(x: L + 206, y: baseY + 142, width: 200, height: 50)
+        shelfBack.frame = CGRect(x: 0, y: box.maxY, width: w, height: h - box.maxY)
+        shelf.frame = CGRect(x: 0, y: box.maxY + 4, width: w, height: ArcadeLayout.shelfHeight - ArcadeLayout.hintHeight - 4)
+        shelf.contentInset = UIEdgeInsets(top: 0, left: w / 2 - ArcadeLayout.coverMinW / 2, bottom: 0, right: w / 2 - ArcadeLayout.coverMinW / 2)
+        hintLabel.frame = CGRect(x: 20, y: h - ArcadeLayout.hintHeight, width: w - 40, height: ArcadeLayout.hintHeight - 4)
         emptyLabel.frame = view.bounds
+    }
+
+    // 큰 그림: 가로 꽉 채우고 비율 그대로, 남는 위쪽은 흐린 같은 그림(늘리기 금지)
+    func layoutHero() {
+        let box = heroBox
+        guard heroSize.width > 0 else { heroView.frame = box; return }
+        let wide = CGRect(x: 0, y: box.maxY - box.width * heroSize.height / heroSize.width,
+                          width: box.width, height: box.width * heroSize.height / heroSize.width)
+        heroView.frame = wide.height <= box.height ? wide : ArcadeFit.rect(heroSize, in: box)
     }
 
     // MARK: 데이터
@@ -368,11 +553,15 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     func buildTabBar() {
         tabBar.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let small = tabs.count > 4
         for (i, t) in tabs.enumerated() {
             let b = UIButton(type: .custom)
             b.tag = i
-            b.setTitle("  \(t.name)  ", for: .normal)
-            b.titleLabel?.font = i == tabIndex ? UIFont.boldSystemFont(ofSize: 17) : UIFont.systemFont(ofSize: 17)
+            b.setTitle(" \(t.name) ", for: .normal)
+            let size: CGFloat = small ? 14 : 17
+            b.titleLabel?.font = i == tabIndex ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size)
+            b.titleLabel?.adjustsFontSizeToFitWidth = true
+            b.titleLabel?.minimumScaleFactor = 0.7
             b.setTitleColor(i == tabIndex ? .white : UIColor(white: 0.75, alpha: 1), for: .normal)
             b.backgroundColor = i == tabIndex ? UIColor(white: 1, alpha: 0.22) : .clear
             b.layer.cornerRadius = 17
@@ -397,6 +586,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         shelf.layoutIfNeeded()
         scrollTo(current, animated: false)
         showCurrent(fade: false)
+        updateHint()
     }
 
     func updateCount() {
@@ -405,30 +595,54 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         countLabel.text = entries.isEmpty ? f.string(from: Date()) : "\(current + 1) / \(entries.count)   \(f.string(from: Date()))"
     }
 
+    func updateHint() {
+        let p = ArcadePad.shared
+        if p.connected {
+            playButton.setTitle("Ⓐ  시작".replacingOccurrences(of: "Ⓐ", with: p.name("a")), for: .normal)
+            packButton.setTitle("\(p.name("x"))  팩 구경", for: .normal)
+            hintLabel.text = "◀▶ 고르기 · \(p.name("a")) 시작 · \(p.name("x")) 팩 구경 · \(p.name("lb"))/\(p.name("rb")) 기종 바꾸기 · \(p.name("menu")) 원래 화면"
+        } else {
+            playButton.setTitle("▶  시작", for: .normal)
+            packButton.setTitle("ⓘ  팩 구경", for: .normal)
+            hintLabel.text = "손가락으로 밀어 고르기 · 가운데 표지를 누르면 시작 · ⓘ 로 팩 구경 · 큰 그림을 옆으로 밀면 기종 바꾸기"
+        }
+    }
+
+    func coverSize(_ e: ArcadeEntry) -> CGSize {
+        let h = ArcadeLayout.coverHeight
+        guard let s = e.sizes["cover"], s.height > 0 else { return CGSize(width: h * 0.72, height: h) }
+        let w = max(ArcadeLayout.coverMinW, min(ArcadeLayout.coverMaxW, h * s.width / s.height))
+        return CGSize(width: w, height: h)
+    }
+
     func coverImage(_ e: ArcadeEntry) -> UIImage? {
         let k = e.game.id as NSString
         if let c = coverCache.object(forKey: k) { return c }
-        let img = ArcadeStore.thumb(store.url(e.images["cover"]), maxPixel: 300)
+        let img = ArcadeStore.thumb(store.url(e.images["cover"]), maxPixel: 400)
         if let img = img { coverCache.setObject(img, forKey: k) }
         return img
     }
 
     func showCurrent(fade: Bool) {
         updateCount()
-        guard current < entries.count else { heroView.image = nil; return }
+        guard current < entries.count else { heroView.image = nil; heroBlur.image = nil; return }
         let e = entries[current]
         titleLabel.text = e.title
         lineLabel.text = e.line
         descLabel.text = e.desc
         logoView.image = ArcadeStore.thumb(store.url(e.images["logo"]), maxPixel: 620)
         let sysBG: String? = tabs.indices.contains(tabIndex) ? tabs[tabIndex].sys?.images["bg"] : nil
-        let hero = ArcadeStore.thumb(store.url(e.images["hero"] ?? sysBG), maxPixel: 1600)
-        let hv = heroView
-        let apply: (UIImage?) -> Void = { img in
+        let hero = ArcadeStore.thumb(store.url(e.images["hero"] ?? sysBG), maxPixel: 2048)
+        let apply: (UIImage?) -> Void = { [weak self] img in
+            guard let self = self else { return }
+            self.heroSize = img?.size ?? .zero
+            self.layoutHero()
             if fade {
-                UIView.transition(with: hv, duration: 0.25, options: .transitionCrossDissolve, animations: { hv.image = img }, completion: nil)
+                UIView.transition(with: self.heroView, duration: ArcadeLayout.fade, options: .transitionCrossDissolve, animations: { self.heroView.image = img }, completion: nil)
+                UIView.transition(with: self.heroBlur, duration: ArcadeLayout.fade, options: .transitionCrossDissolve, animations: { self.heroBlur.image = img }, completion: nil)
             } else {
-                hv.image = img
+                self.heroView.image = img
+                self.heroBlur.image = img
             }
         }
         if let hero = hero {
@@ -448,23 +662,48 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     func scrollTo(_ i: Int, animated: Bool) {
-        guard i < entries.count else { return }
-        let step = ArcadeShelfLayout.small.width + ArcadeShelfLayout.gap
-        shelf.setContentOffset(CGPoint(x: CGFloat(i) * step - shelf.contentInset.left, y: 0), animated: animated)
+        guard i < entries.count, let a = shelf.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { return }
+        shelf.setContentOffset(CGPoint(x: a.center.x - shelf.bounds.width / 2, y: 0), animated: animated)
     }
 
     func centeredIndex() -> Int {
-        let step = ArcadeShelfLayout.small.width + ArcadeShelfLayout.gap
-        let i = Int(round((shelf.contentOffset.x + shelf.contentInset.left) / step))
-        return max(0, min(entries.count - 1, i))
+        let mid = shelf.contentOffset.x + shelf.bounds.width / 2
+        var best = current, bestD = CGFloat.greatestFiniteMagnitude
+        for i in 0..<entries.count {
+            guard let a = shelf.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { continue }
+            let d = abs(a.center.x - mid)
+            if d < bestD { bestD = d; best = i }
+        }
+        return best
     }
 
     // MARK: 동작
 
+    func select(_ i: Int) {
+        guard entries.indices.contains(i) else { return }
+        current = i
+        scrollTo(i, animated: true)
+        showCurrent(fade: true)
+    }
+
+    func pad(_ b: PadButton) {
+        guard !launching else { return }
+        switch b {
+        case .left: select(current - 1)
+        case .right: select(current + 1)
+        case .a: play()
+        case .x: openPack()
+        case .lb: if tabs.count > 1 { switchTab((tabIndex + tabs.count - 1) % tabs.count) }
+        case .rb: if tabs.count > 1 { switchTab((tabIndex + 1) % tabs.count) }
+        case .menu: openOriginal()
+        default: break
+        }
+    }
+
     @objc func tabTapped(_ b: UIButton) { switchTab(b.tag) }
 
     @objc func swipeSystem(_ g: UISwipeGestureRecognizer) {
-        guard tabs.count > 1 else { return }
+        guard tabs.count > 1, g.location(in: view).y < heroBox.maxY else { return }
         switchTab((tabIndex + (g.direction == .left ? 1 : tabs.count - 1)) % tabs.count)
     }
 
@@ -477,33 +716,43 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     @objc func openOriginal() {
+        ArcadePad.shared.detach()
+        ArcadePad.shared.target = nil
         ArcadeShown.original = true
         dismiss(animated: true, completion: nil)
     }
 
     @objc func openPack() {
-        guard current < entries.count else { return }
+        guard current < entries.count, !launching else { return }
         let vc = ArcadePackViewController(entry: entries[current], store: store, heroImage: heroView.image)
-        vc.onPlay = { [weak self] in self?.play() }
+        vc.home = self
         vc.modalPresentationStyle = .overFullScreen
         vc.modalTransitionStyle = .crossDissolve
+        ArcadePad.shared.target = vc
         present(vc, animated: true, completion: nil)
     }
 
+    func packClosed() {
+        ArcadePad.shared.target = self
+        updateHint()
+    }
+
     @objc func play() {
-        guard current < entries.count, let lib = library else { return }
+        guard current < entries.count, let lib = library, !launching else { return }
+        launching = true
         let e = entries[current]
         let sys: ArcadeSystem? = tabs.indices.contains(tabIndex) ? tabs[tabIndex].sys : nil
+        let cart = PackTone.apply(ArcadeStore.thumb(store.url(e.images["cart"] ?? sys?.images["cart"]), maxPixel: 700))
         let insert = ArcadeInsertView(frame: view.bounds,
                                       gear: ArcadeStore.thumb(store.url(sys?.images["gear"]), maxPixel: 1600),
-                                      cart: ArcadeStore.thumb(store.url(e.images["cart"] ?? sys?.images["cart"]), maxPixel: 600),
-                                      cover: coverImage(e))
+                                      cart: cart ?? coverImage(e))
         view.addSubview(insert)
         insert.run { [weak self] in
             guard let self = self else { return }
-            // 에뮬에 메모리를 넘기기 전에 그림 캐시 비우기
+            ArcadePad.shared.detach()     // 에뮬 조작과 겹치지 않게
             self.coverCache.removeAllObjects()
             self.heroView.image = nil
+            self.heroBlur.image = nil
             self.logoView.image = nil
             insert.removeFromSuperview()
             let g = e.game
@@ -514,6 +763,10 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     // MARK: 표지 줄
 
     func collectionView(_ c: UICollectionView, numberOfItemsInSection s: Int) -> Int { return entries.count }
+
+    func collectionView(_ c: UICollectionView, layout l: UICollectionViewLayout, sizeForItemAt ip: IndexPath) -> CGSize {
+        return coverSize(entries[ip.item])
+    }
 
     func collectionView(_ c: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
         let cell = c.dequeueReusableCell(withReuseIdentifier: "c", for: ip) as! ArcadeCoverCell
@@ -541,9 +794,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     func collectionView(_ c: UICollectionView, didSelectItemAt ip: IndexPath) {
         if ip.item == current { play(); return }
-        current = ip.item
-        scrollTo(ip.item, animated: true)
-        showCurrent(fade: true)
+        select(ip.item)
     }
 
     func scrollViewDidScroll(_ s: UIScrollView) {
@@ -565,17 +816,18 @@ final class ArcadeInsertView: UIView {
     var done: (() -> Void)?
     var finished = false
 
-    init(frame: CGRect, gear: UIImage?, cart: UIImage?, cover: UIImage?) {
+    init(frame: CGRect, gear: UIImage?, cart: UIImage?) {
         super.init(frame: frame)
         backgroundColor = UIColor(white: 0, alpha: 0.92)
         gearView.image = gear
         gearView.contentMode = .scaleAspectFit
         gearView.frame = bounds.insetBy(dx: 80, dy: 120)
         addSubview(gearView)
-        cartView.image = cart ?? cover
+        cartView.image = cart
         cartView.contentMode = .scaleAspectFit
         let cw: CGFloat = 260
-        cartView.frame = CGRect(x: (bounds.width - cw) / 2, y: -cw, width: cw, height: cw * 0.67)
+        let ch: CGFloat = cart.map { cw * $0.size.height / max($0.size.width, 1) } ?? cw * 0.67
+        cartView.frame = CGRect(x: (bounds.width - cw) / 2, y: -ch, width: cw, height: ch)
         addSubview(cartView)
         screenGlow.backgroundColor = .white
         screenGlow.alpha = 0
@@ -588,14 +840,15 @@ final class ArcadeInsertView: UIView {
     func run(_ done: @escaping () -> Void) {
         self.done = done
         alpha = 0
-        UIView.animate(withDuration: 0.15, animations: { self.alpha = 1 })
-        UIView.animate(withDuration: 0.55, delay: 0.15, options: .curveEaseIn, animations: {
-            self.cartView.center = CGPoint(x: self.bounds.midX, y: self.gearView.frame.minY + 40)
+        let t = ArcadeLayout.insertTime
+        UIView.animate(withDuration: t * 0.12, animations: { self.alpha = 1 })
+        UIView.animate(withDuration: t * 0.45, delay: t * 0.12, options: .curveEaseIn, animations: {
+            self.cartView.center = CGPoint(x: self.bounds.midX, y: self.gearView.frame.minY + self.cartView.bounds.height / 2)
         }, completion: { _ in
-            UIView.animate(withDuration: 0.12, animations: {
+            UIView.animate(withDuration: t * 0.1, animations: {
                 self.cartView.transform = CGAffineTransform(translationX: 0, y: 18)
             }, completion: { _ in
-                UIView.animate(withDuration: 0.35, animations: { self.screenGlow.alpha = 0.9 }, completion: { _ in self.finish() })
+                UIView.animate(withDuration: t * 0.3, animations: { self.screenGlow.alpha = 0.9 }, completion: { _ in self.finish() })
             })
         })
     }
@@ -607,23 +860,91 @@ final class ArcadeInsertView: UIView {
     }
 }
 
-// MARK: 팩 구경
+// MARK: 팩 구경 — 그림마다 확대·축소(1~4배), 두 번 탭 = 맞춤↔2배, 좌우 90° 회전(게임별 기억)
 
-final class ArcadePackViewController: UIViewController, UIScrollViewDelegate {
+final class ArcadeZoomPage: UIScrollView, UIScrollViewDelegate {
+    let imageView = UIImageView()
+    var base: UIImage?
+    var rotation = 0   // 0,1,2,3 = 90°씩
+
+    init(frame: CGRect, image: UIImage?, pixelArt: Bool) {
+        super.init(frame: frame)
+        base = image
+        delegate = self
+        minimumZoomScale = 1
+        maximumZoomScale = 4
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        imageView.contentMode = .scaleAspectFit
+        if pixelArt { imageView.layer.magnificationFilter = .nearest }
+        addSubview(imageView)
+        let dt = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
+        dt.numberOfTapsRequired = 2
+        addGestureRecognizer(dt)
+        render()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func render() {
+        zoomScale = 1
+        var img = base
+        if let b = base, rotation % 4 != 0 {
+            let quarter = rotation % 4
+            let size = quarter % 2 == 1 ? CGSize(width: b.size.height, height: b.size.width) : b.size
+            let r = UIGraphicsImageRenderer(size: size)
+            img = r.image { ctx in
+                let c = ctx.cgContext
+                c.translateBy(x: size.width / 2, y: size.height / 2)
+                c.rotate(by: CGFloat(quarter) * .pi / 2)
+                b.draw(in: CGRect(x: -b.size.width / 2, y: -b.size.height / 2, width: b.size.width, height: b.size.height))
+            }
+        }
+        imageView.image = img
+        // 비율 그대로 칸에 맞춤(작은 게임 화면 그림만 칸까지 픽셀 그대로 키움)
+        imageView.frame = img.map { ArcadeFit.rect($0.size, in: bounds) } ?? bounds
+        contentSize = bounds.size
+    }
+
+    func rotate(_ step: Int) {
+        rotation = (rotation + step + 4) % 4
+        render()
+    }
+
+    func viewForZooming(in s: UIScrollView) -> UIView? { return imageView }
+    func scrollViewDidZoom(_ s: UIScrollView) {
+        let ox = max((bounds.width - contentSize.width) / 2, 0)
+        let oy = max((bounds.height - contentSize.height) / 2, 0)
+        imageView.center = CGPoint(x: contentSize.width / 2 + ox, y: contentSize.height / 2 + oy)
+    }
+    @objc func doubleTap(_ g: UITapGestureRecognizer) {
+        if zoomScale > 1.01 { setZoomScale(1, animated: true) } else {
+            let p = g.location(in: imageView)
+            zoom(to: CGRect(x: p.x - bounds.width / 4, y: p.y - bounds.height / 4, width: bounds.width / 2, height: bounds.height / 2), animated: true)
+        }
+    }
+    func zoomStep(_ up: Bool) { setZoomScale(max(1, min(4, zoomScale * (up ? 1.5 : 1 / 1.5))), animated: true) }
+}
+
+final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, ArcadePadTarget {
     let entry: ArcadeEntry
     let store: ArcadeStore
     let heroImage: UIImage?
-    var onPlay: (() -> Void)?
-    var pages: [(name: String, url: URL)] = []
+    weak var home: ArcadeViewController?
+    var pages: [(key: String, name: String, url: URL)] = []
+    var zoomPages: [ArcadeZoomPage] = []
     let back = UIImageView()
     let card = UIView()
     let pager = UIScrollView()
     let pageLabel = UILabel()
     let dots = UIPageControl()
     let textScroll = UIScrollView()
+    let hint = UILabel()
+    let playButton = UIButton(type: .custom)
 
-    static let order: [(key: String, name: String)] = [("cover", "앞면"), ("box3d", "상자"), ("boxflat", "펼친 상자"), ("side", "옆면"),
-                                                       ("cart", "팩"), ("shot", "게임 화면"), ("title", "타이틀")]
+    // 대표 지시(12/7): 앞면 → 3D 상자 → 상자 펼침(뒷면·옆면) → 카트리지 → 게임 화면 → 설명서
+    static let order: [(key: String, name: String)] = [("cover", "앞면"), ("box3d", "3D 상자"), ("boxflat", "상자 펼침(뒷면·옆면)"),
+                                                       ("side", "옆면"), ("cart", "카트리지"), ("shot", "게임 화면"),
+                                                       ("title", "타이틀 화면"), ("manual", "설명서")]
 
     init(entry: ArcadeEntry, store: ArcadeStore, heroImage: UIImage?) {
         self.entry = entry
@@ -631,11 +952,13 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate {
         self.heroImage = heroImage
         super.init(nibName: nil, bundle: nil)
         for o in ArcadePackViewController.order {
-            if let u = store.url(entry.images[o.key]) { pages.append((name: o.name, url: u)) }
+            if let u = store.url(entry.images[o.key]) { pages.append((key: o.key, name: o.name, url: u)) }
         }
     }
     required init?(coder: NSCoder) { fatalError() }
     override var prefersStatusBarHidden: Bool { return true }
+
+    func rotKey(_ k: String) -> String { return "arcade.rot.\(entry.game.md5Hash).\(k)" }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -644,89 +967,158 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate {
         back.image = heroImage
         back.contentMode = .scaleAspectFill
         back.clipsToBounds = true
-        back.alpha = 0.35
+        back.alpha = 0.3
         view.addSubview(back)
 
         let close = UIButton(type: .custom)
         close.setTitle("◀ 돌아가기", for: .normal)
         close.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18)
         close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        close.frame = CGRect(x: 20, y: 16, width: 140, height: 36)
+        close.frame = CGRect(x: 20, y: 12, width: 140, height: 36)
         view.addSubview(close)
 
         let w = view.bounds.width, h = view.bounds.height
-        textScroll.frame = CGRect(x: 32, y: 70, width: 340, height: h - 200)
+        textScroll.frame = CGRect(x: 32, y: 64, width: 340, height: h - 200)
         view.addSubview(textScroll)
         let t = UILabel()
         t.text = entry.title; t.font = UIFont.boldSystemFont(ofSize: 32); t.textColor = .white; t.numberOfLines = 0
         let l = UILabel()
-        l.text = entry.line; l.font = UIFont.systemFont(ofSize: 18); l.textColor = ArcadeViewController.gold; l.numberOfLines = 0
+        l.text = entry.line; l.font = UIFont.systemFont(ofSize: 18); l.textColor = ArcadeLayout.gold; l.numberOfLines = 0
         let d = UILabel()
         d.text = entry.desc; d.font = UIFont.systemFont(ofSize: 17); d.textColor = UIColor(white: 0.9, alpha: 1); d.numberOfLines = 0
         var y: CGFloat = 0
         for lab in [t, l, d] {
-            let s = lab.sizeThatFits(CGSize(width: 340, height: 2000))
+            let s = lab.sizeThatFits(CGSize(width: 340, height: 3000))
             lab.frame = CGRect(x: 0, y: y, width: 340, height: s.height)
             y += s.height + 12
             textScroll.addSubview(lab)
         }
         textScroll.contentSize = CGSize(width: 340, height: y)
 
-        let play = UIButton(type: .custom)
-        play.setTitle("▶  시작", for: .normal)
-        play.titleLabel?.font = UIFont.boldSystemFont(ofSize: 24)
-        play.setTitleColor(.black, for: .normal)
-        play.backgroundColor = ArcadeViewController.green
-        play.layer.cornerRadius = 28
-        play.frame = CGRect(x: 32, y: h - 110, width: 200, height: 56)
-        play.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
-        view.addSubview(play)
+        playButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 24)
+        playButton.setTitleColor(.black, for: .normal)
+        playButton.backgroundColor = ArcadeLayout.green
+        playButton.layer.cornerRadius = 28
+        playButton.frame = CGRect(x: 32, y: h - 124, width: 200, height: 56)
+        playButton.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
+        view.addSubview(playButton)
 
-        card.frame = CGRect(x: 400, y: 70, width: w - 430, height: h - 140)
+        card.frame = CGRect(x: 396, y: 56, width: w - 420, height: h - 112)
         card.backgroundColor = UIColor(white: 0.03, alpha: 0.95)
         card.layer.cornerRadius = 22
         card.layer.borderWidth = 3
         card.layer.borderColor = UIColor(white: 1, alpha: 0.85).cgColor
         card.clipsToBounds = true
         view.addSubview(card)
-        pageLabel.frame = CGRect(x: 24, y: 14, width: 300, height: 26)
+        pageLabel.frame = CGRect(x: 24, y: 12, width: card.bounds.width - 180, height: 28)
         pageLabel.font = UIFont.boldSystemFont(ofSize: 18)
-        pageLabel.textColor = ArcadeViewController.gold
+        pageLabel.textColor = ArcadeLayout.gold
         card.addSubview(pageLabel)
-        pager.frame = CGRect(x: 0, y: 48, width: card.bounds.width, height: card.bounds.height - 90)
+        for (i, s) in ["⟲", "⟳"].enumerated() {
+            let b = UIButton(type: .custom)
+            b.setTitle(s, for: .normal)
+            b.titleLabel?.font = UIFont.systemFont(ofSize: 26)
+            b.backgroundColor = UIColor(white: 1, alpha: 0.12)
+            b.layer.cornerRadius = 20
+            b.tag = i == 0 ? -1 : 1
+            b.frame = CGRect(x: card.bounds.width - 120 + CGFloat(i) * 52, y: 8, width: 44, height: 40)
+            b.addTarget(self, action: #selector(rotateTapped(_:)), for: .touchUpInside)
+            card.addSubview(b)
+        }
+        pager.frame = CGRect(x: 0, y: 54, width: card.bounds.width, height: card.bounds.height - 94)
         pager.isPagingEnabled = true
         pager.showsHorizontalScrollIndicator = false
         pager.delegate = self
         card.addSubview(pager)
         let pw = pager.bounds.width, ph = pager.bounds.height
         for (i, p) in pages.enumerated() {
-            let iv = UIImageView(frame: CGRect(x: CGFloat(i) * pw + 24, y: 0, width: pw - 48, height: ph))
-            iv.contentMode = .scaleAspectFit
-            iv.layer.magnificationFilter = .nearest   // 작은 스샷은 픽셀 그대로 키우기
-            iv.image = ArcadeStore.thumb(p.url, maxPixel: 1400)
-            pager.addSubview(iv)
+            let pixel = p.key == "shot" || p.key == "title"
+            var img = ArcadeStore.thumb(p.url, maxPixel: 1600)
+            if p.key == "cart" { img = PackTone.apply(img) }
+            let z = ArcadeZoomPage(frame: CGRect(x: CGFloat(i) * pw + 16, y: 0, width: pw - 32, height: ph), image: img, pixelArt: pixel)
+            let saved = UserDefaults.standard.integer(forKey: rotKey(p.key))
+            if saved != 0 { z.rotate(saved) }
+            pager.addSubview(z)
+            zoomPages.append(z)
         }
         pager.contentSize = CGSize(width: CGFloat(pages.count) * pw, height: ph)
         dots.numberOfPages = pages.count
-        dots.frame = CGRect(x: 0, y: card.bounds.height - 38, width: card.bounds.width, height: 30)
+        dots.frame = CGRect(x: 0, y: card.bounds.height - 36, width: card.bounds.width, height: 28)
         card.addSubview(dots)
-        let down = UISwipeGestureRecognizer(target: self, action: #selector(closeTapped))
-        down.direction = .down
-        view.addGestureRecognizer(down)
+
+        hint.frame = CGRect(x: 20, y: h - 30, width: w - 40, height: 24)
+        hint.font = UIFont.systemFont(ofSize: 14)
+        hint.textColor = UIColor(white: 0.8, alpha: 1)
+        hint.textAlignment = .right
+        view.addSubview(hint)
+        updateHint()
         updatePage()
     }
 
+    func updateHint() {
+        let p = ArcadePad.shared
+        if p.connected {
+            playButton.setTitle("\(p.name("a"))  시작", for: .normal)
+            hint.text = "◀▶ 넘겨 보기 · R3 돌리기 · 오른쪽 스틱 확대·축소 · \(p.name("a")) 시작 · \(p.name("b")) 돌아가기"
+        } else {
+            playButton.setTitle("▶  시작", for: .normal)
+            hint.text = "옆으로 밀어 넘기기 · 두 손가락 확대·축소 · 두 번 톡 = 2배 · ⟲⟳ 돌리기 · 아래로 밀면 닫기"
+        }
+    }
+
+    var pageIndex: Int { return max(0, min(pages.count - 1, Int(round(pager.contentOffset.x / max(pager.bounds.width, 1))))) }
+
     func updatePage() {
         guard !pages.isEmpty else { pageLabel.text = "그림 없음"; return }
-        let i = max(0, min(pages.count - 1, Int(round(pager.contentOffset.x / max(pager.bounds.width, 1)))))
+        let i = pageIndex
         dots.currentPage = i
         pageLabel.text = "\(pages[i].name)   \(i + 1) / \(pages.count)"
     }
-    func scrollViewDidScroll(_ s: UIScrollView) { updatePage() }
-    @objc func closeTapped() { dismiss(animated: true, completion: nil) }
+
+    func scrollViewDidScroll(_ s: UIScrollView) { if s === pager { updatePage() } }
+
+    func go(_ d: Int) {
+        guard !pages.isEmpty else { return }
+        let i = max(0, min(pages.count - 1, pageIndex + d))
+        pager.setContentOffset(CGPoint(x: CGFloat(i) * pager.bounds.width, y: 0), animated: true)
+    }
+
+    @objc func rotateTapped(_ b: UIButton) { rotate(b.tag) }
+
+    func rotate(_ step: Int) {
+        guard zoomPages.indices.contains(pageIndex) else { return }
+        let z = zoomPages[pageIndex]
+        z.rotate(step)
+        UserDefaults.standard.set(z.rotation, forKey: rotKey(pages[pageIndex].key))
+    }
+
+    func pad(_ b: PadButton) {
+        switch b {
+        case .left: go(-1)
+        case .right: go(1)
+        case .r3, .y: rotate(1)
+        case .zoomIn: if zoomPages.indices.contains(pageIndex) { zoomPages[pageIndex].zoomStep(true) }
+        case .zoomOut: if zoomPages.indices.contains(pageIndex) { zoomPages[pageIndex].zoomStep(false) }
+        case .a: playTapped()
+        case .b, .x, .menu: closeTapped()
+        default: break
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        let down = UISwipeGestureRecognizer(target: self, action: #selector(closeTapped))
+        down.direction = .down
+        textScroll.addGestureRecognizer(down)
+    }
+
+    @objc func closeTapped() {
+        let h = home
+        dismiss(animated: true) { h?.packClosed() }
+    }
     @objc func playTapped() {
-        let p = onPlay
-        dismiss(animated: false) { p?() }
+        let h = home
+        dismiss(animated: false) { h?.packClosed(); h?.play() }
     }
 }
 
