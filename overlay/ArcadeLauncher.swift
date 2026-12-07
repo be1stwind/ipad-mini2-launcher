@@ -1403,6 +1403,96 @@ enum HIDProbe {
     static var found: [NSObject] = []
 }
 
+
+// MARK: BLE(CoreBluetooth, 공개 기능) 시험 — 패드가 제조사용 칸으로 단추 신호를 내보내는지
+
+final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
+    static let shared = BLEProbe()
+    var central: CBCentralManager?
+    var peris: [UUID: CBPeripheral] = [:]
+    var tried = Set<UUID>()
+    var lastVal: [String: String] = [:]
+
+    func start() {
+        if central == nil { central = CBCentralManager(delegate: self, queue: nil) } else { go() }
+    }
+
+    func centralManagerDidUpdateState(_ c: CBCentralManager) {
+        HIDProbe.add("BLE 상태 \(c.state.rawValue) (5 = 켜짐)")
+        if c.state == .poweredOn { go() }
+    }
+
+    func go() {
+        guard let c = central, c.state == .poweredOn else { return }
+        // 시스템에 이미 붙어 있는 기기(G-touch 등) — HID·배터리·기기정보 칸으로 찾기
+        let ids = ["1812", "180F", "180A", "1800", "1801"].map { CBUUID(string: $0) }
+        for sid in ids {
+            for p in c.retrieveConnectedPeripherals(withServices: [sid]) {
+                HIDProbe.add("이미 붙은 BLE (\(sid.uuidString) 칸) 「\(p.name ?? "-")」 \(p.identifier.uuidString.prefix(8))", dedupe: true)
+                connect(p)
+            }
+        }
+        c.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        HIDProbe.add("BLE 주변 찾기 시작")
+    }
+
+    func stop() { central?.stopScan() }
+
+    func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData ad: [String: Any], rssi: NSNumber) {
+        let name = p.name ?? (ad[CBAdvertisementDataLocalNameKey] as? String) ?? "-"
+        let svcs = ((ad[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []).map { $0.uuidString }.joined(separator: ",")
+        let mfg = (ad[CBAdvertisementDataManufacturerDataKey] as? Data).map { $0.map { String(format: "%02X", $0) }.joined() } ?? ""
+        HIDProbe.add("BLE 찾음 「\(name)」 \(p.identifier.uuidString.prefix(8)) 세기 \(rssi) 칸 \(svcs) 제조 \(mfg)", dedupe: true)
+        // 이름 있고 가까운 기기는 붙어서 칸을 들여다봄
+        if name != "-" && rssi.intValue > -75 { connect(p) }
+    }
+
+    func connect(_ p: CBPeripheral) {
+        guard !tried.contains(p.identifier), let c = central else { return }
+        tried.insert(p.identifier)
+        peris[p.identifier] = p
+        p.delegate = self
+        c.connect(p, options: nil)
+        HIDProbe.add("BLE 연결 시도 「\(p.name ?? "-")」")
+    }
+
+    func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
+        HIDProbe.add("BLE 연결됨 「\(p.name ?? "-")」 → 칸 찾기")
+        p.discoverServices(nil)
+    }
+    func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
+        HIDProbe.add("BLE 연결 실패 「\(p.name ?? "-")」 \(error?.localizedDescription ?? "")")
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
+        let list = p.services ?? []
+        HIDProbe.add("「\(p.name ?? "-")」 칸 \(list.count)개: " + list.map { $0.uuid.uuidString }.joined(separator: ", ") + (error.map { " 오류 \($0.localizedDescription)" } ?? ""))
+        for sv in list { p.discoverCharacteristics(nil, for: sv) }
+    }
+
+    func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor sv: CBService, error: Error?) {
+        for ch in sv.characteristics ?? [] {
+            var props: [String] = []
+            if ch.properties.contains(.read) { props.append("읽기") }
+            if ch.properties.contains(.notify) { props.append("알림") }
+            if ch.properties.contains(.indicate) { props.append("표시") }
+            if ch.properties.contains(.write) || ch.properties.contains(.writeWithoutResponse) { props.append("쓰기") }
+            HIDProbe.add("  칸 \(sv.uuid.uuidString) / 항목 \(ch.uuid.uuidString) [\(props.joined(separator: ","))]")
+            if ch.properties.contains(.read) { p.readValue(for: ch) }
+            if ch.properties.contains(.notify) || ch.properties.contains(.indicate) { p.setNotifyValue(true, for: ch) }
+        }
+    }
+
+    func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
+        let hex = (ch.value ?? Data()).prefix(40).map { String(format: "%02X", $0) }.joined(separator: " ")
+        let key = "\(p.identifier)\(ch.uuid)"
+        if lastVal[key] == hex { return }
+        lastVal[key] = hex
+        let txt = String(data: ch.value ?? Data(), encoding: .utf8).map { $0.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value < 127 } ? " 「\($0)」" : "" } ?? ""
+        HIDProbe.add("값 「\(p.name ?? "-")」 \(ch.uuid.uuidString): \(hex)\(txt)")
+    }
+}
+
 final class ArcadeHIDTestViewController: UIViewController {
     let text = UITextView()
     override var prefersStatusBarHidden: Bool { return true }
@@ -1418,10 +1508,10 @@ final class ArcadeHIDTestViewController: UIViewController {
         text.isEditable = false
         view.addSubview(text)
         HIDProbe.view = text
-        let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장"]
+        let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장", "BLE 찾기"]
         for (i, t) in titles.enumerated() {
             let b = UIButton(type: .system)
-            b.frame = CGRect(x: 12 + CGFloat(i) * 170, y: 16, width: 160, height: 44)
+            b.frame = CGRect(x: 12 + CGFloat(i) * 150, y: 16, width: 140, height: 44)
             b.setTitle(t, for: .normal)
             b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18)
             b.backgroundColor = UIColor(white: 0.2, alpha: 1)
@@ -1434,15 +1524,18 @@ final class ArcadeHIDTestViewController: UIViewController {
         if HIDProbe.manager == nil { HIDProbe.startHID() }
         if HIDProbe.btManager == nil { HIDProbe.startBT() }
         let gcs = GCController.controllers()
+        BLEProbe.shared.start()
         HIDProbe.add("게임 패드로 알아본 것 \(gcs.count)개 " + gcs.map { $0.vendorName ?? "?" }.joined(separator: ", "))
     }
 
     @objc func tap(_ b: UIButton) {
         switch b.tag {
-        case 0: HIDProbe.scan(false); HIDProbe.save(); HIDProbe.view = nil; dismiss(animated: true, completion: nil)
+        case 0: HIDProbe.scan(false); BLEProbe.shared.stop(); HIDProbe.save(); HIDProbe.view = nil; dismiss(animated: true, completion: nil)
+        case 4: BLEProbe.shared.start()
         case 1: HIDProbe.scan(true)
         case 2: HIDProbe.scan(false)
-        default: HIDProbe.save(); HIDProbe.add("저장함: Documents/hid_log.txt")
+        case 3: HIDProbe.save(); HIDProbe.add("저장함: Documents/hid_log.txt")
+        default: break
         }
     }
 }

@@ -18,6 +18,7 @@ md.AFCDirectoryCreate.argtypes = [V, ctypes.c_char_p]
 md.AFCFileRefOpen.argtypes = [V, ctypes.c_char_p, ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint64)]
 md.AFCFileRefWrite.argtypes = [V, ctypes.c_uint64, ctypes.c_char_p, ctypes.c_uint32]
 md.AFCFileRefClose.argtypes = [V, ctypes.c_uint64]
+md.AFCFileRefRead.argtypes = [V, ctypes.c_uint64, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
 md.AFCConnectionClose.argtypes = [V]
 md.AFCDirectoryOpen.argtypes = [V, ctypes.c_char_p, ctypes.POINTER(V)]
 md.AFCDirectoryRead.argtypes = [V, V, ctypes.POINTER(ctypes.c_char_p)]
@@ -44,6 +45,17 @@ def listdir(afc, path):
     while md.AFCDirectoryRead(afc, d, ctypes.byref(n)) == 0 and n.value:
         if n.value not in (b'.', b'..'): out.append(n.value.decode())
     md.AFCDirectoryClose(afc, d); return out
+
+def pull(afc, src, dst):
+    ref = ctypes.c_uint64()
+    if md.AFCFileRefOpen(afc, src.encode(), 1, ctypes.byref(ref)) != 0: return -1
+    buf = ctypes.create_string_buffer(1 << 16); total = 0
+    with open(dst, 'wb') as fh:
+        while True:
+            n = ctypes.c_uint32(1 << 16)
+            if md.AFCFileRefRead(afc, ref.value, buf, ctypes.byref(n)) != 0 or n.value == 0: break
+            fh.write(buf.raw[:n.value]); total += n.value
+    md.AFCFileRefClose(afc, ref.value); return total
 
 def push(afc, src, dst):
     sent = skipped = 0
@@ -79,6 +91,8 @@ def main():
         if rc == 0:
             if sys.argv[2] == '--list':
                 res['list'] = listdir(afc, sys.argv[3])
+            elif sys.argv[2] == '--pull':
+                res['pulled'] = pull(afc, sys.argv[3], sys.argv[4])
             else:
                 res['sent'], res['skipped'] = push(afc, sys.argv[2], sys.argv[3])
             md.AFCConnectionClose(afc)
