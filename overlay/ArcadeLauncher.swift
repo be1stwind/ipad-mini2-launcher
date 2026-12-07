@@ -348,6 +348,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     let descLabel = UILabel()
     let playButton = UIButton(type: .custom)
     let packButton = UIButton(type: .custom)
+    let favButton = UIButton(type: .custom)
+    var favOnly = false
     let shelfBack = UIView()
     let hintLabel = UILabel()
     let emptyLabel = UILabel()
@@ -427,6 +429,13 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         packButton.layer.borderColor = UIColor(white: 1, alpha: 0.8).cgColor
         packButton.addTarget(self, action: #selector(openPack), for: .touchUpInside)
         view.addSubview(packButton)
+        favButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 22)
+        favButton.setTitleColor(.white, for: .normal)
+        favButton.backgroundColor = UIColor(white: 0, alpha: 0.35)
+        favButton.layer.cornerRadius = 25
+        favButton.addTarget(self, action: #selector(toggleFav), for: .touchUpInside)
+        favButton.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(favLongPress(_:))))
+        view.addSubview(favButton)
 
         shelfBack.backgroundColor = ArcadeLayout.ink
         view.addSubview(shelfBack)
@@ -516,7 +525,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         lineLabel.frame = CGRect(x: L, y: baseY + 52, width: 720, height: 24)
         descLabel.frame = CGRect(x: L, y: baseY + 82, width: ArcadeLayout.descWidth, height: 46)
         playButton.frame = CGRect(x: L, y: baseY + 142, width: 190, height: 50)
-        packButton.frame = CGRect(x: L + 206, y: baseY + 142, width: 200, height: 50)
+        favButton.frame = CGRect(x: L + 206, y: baseY + 142, width: 200, height: 50)
+        packButton.frame = CGRect(x: L + 422, y: baseY + 142, width: 170, height: 50)
         shelfBack.frame = CGRect(x: 0, y: box.maxY, width: w, height: h - box.maxY)
         shelf.frame = CGRect(x: 0, y: box.maxY + 4, width: w, height: ArcadeLayout.shelfHeight - ArcadeLayout.hintHeight - 4)
         shelf.contentInset = UIEdgeInsets(top: 0, left: w / 2 - ArcadeLayout.coverMinW / 2, bottom: 0, right: w / 2 - ArcadeLayout.coverMinW / 2)
@@ -579,10 +589,13 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         } else {
             let games = RomDatabase.sharedInstance.realm.objects(PVGame.self).filter("systemIdentifier == %@", tabs[tabIndex].id)
             entries = games.map { self.store.entry(for: $0) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            if favOnly { entries = entries.filter { ArcadeFavs.has($0.game) } }
         }
         let empty = entries.isEmpty
         emptyLabel.isHidden = !empty
-        for v in [playButton, packButton, titleLabel, lineLabel, descLabel, logoView, hintLabel] as [UIView] { v.isHidden = empty }
+        emptyLabel.text = favOnly ? "이 기종에는 즐겨찾기한 게임이 없습니다.\n「즐겨찾기」를 길게 누르거나 패드 \(ArcadePad.shared.name("b")) 로 전체 보기" : "아직 게임이 없습니다.\n오른쪽 위 ☰ 를 눌러 원래 화면에서 게임을 넣어 주세요."
+        for v in [playButton, packButton, favButton, titleLabel, lineLabel, descLabel, logoView] as [UIView] { v.isHidden = empty }
+        hintLabel.isHidden = empty && !favOnly
         if current >= entries.count { current = 0 }
         coverCache.removeAllObjects()
         shelf.reloadData()
@@ -600,14 +613,19 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     func updateHint() {
         let p = ArcadePad.shared
+        let fav = entries.indices.contains(current) && ArcadeFavs.has(entries[current].game)
+        let star = fav ? "★" : "☆"
+        let only = favOnly ? "전체 보기" : "즐겨찾기만"
         if p.connected {
-            playButton.setTitle("Ⓐ  시작".replacingOccurrences(of: "Ⓐ", with: p.name("a")), for: .normal)
+            playButton.setTitle("\(p.name("a"))  시작", for: .normal)
+            favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("\(p.name("x"))  팩 구경", for: .normal)
-            hintLabel.text = "◀▶ 고르기 · \(p.name("a")) 시작 · \(p.name("x")) 팩 구경 · \(p.name("lb"))/\(p.name("rb")) 기종 바꾸기 · \(p.name("menu")) 원래 화면"
+            hintLabel.text = "\(p.name("menu")) 메뉴 · ◀▶ 고르기 · \(p.name("x")) 팩 구경 · \(p.name("y")) 즐겨찾기 · \(p.name("b")) \(only) · \(p.name("lb"))/\(p.name("rb")) 기종"
         } else {
             playButton.setTitle("▶  시작", for: .normal)
+            favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("ⓘ  팩 구경", for: .normal)
-            hintLabel.text = "손가락으로 밀어 고르기 · 가운데 표지를 누르면 시작 · ⓘ 로 팩 구경 · 큰 그림을 옆으로 밀면 기종 바꾸기"
+            hintLabel.text = "밀어서 고르기 · 가운데 표지 누르면 시작 · ⓘ 팩 구경 · 큰 그림 옆으로 밀면 기종 · 즐겨찾기 길게 누르면 \(only)"
         }
     }
 
@@ -628,6 +646,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     func showCurrent(fade: Bool) {
         updateCount()
+        updateHint()
         guard current < entries.count else { heroView.image = nil; heroBlur.image = nil; return }
         let e = entries[current]
         titleLabel.text = e.title
@@ -696,6 +715,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         case .right: select(current + 1)
         case .a: play()
         case .x: openPack()
+        case .y: toggleFav()
+        case .b: toggleFavOnly()
         case .lb: if tabs.count > 1 { switchTab((tabIndex + tabs.count - 1) % tabs.count) }
         case .rb: if tabs.count > 1 { switchTab((tabIndex + 1) % tabs.count) }
         case .menu: openOriginal()
@@ -704,6 +725,18 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     @objc func tabTapped(_ b: UIButton) { switchTab(b.tag) }
+
+    @objc func toggleFav() {
+        guard entries.indices.contains(current) else { return }
+        ArcadeFavs.toggle(entries[current].game)
+        if favOnly { loadEntries() } else { updateHint() }
+    }
+    @objc func toggleFavOnly() {
+        favOnly.toggle()
+        current = 0
+        loadEntries()
+    }
+    @objc func favLongPress(_ g: UILongPressGestureRecognizer) { if g.state == .began { toggleFavOnly() } }
 
     @objc func swipeSystem(_ g: UISwipeGestureRecognizer) {
         guard tabs.count > 1, g.location(in: view).y < heroBox.maxY else { return }
@@ -1170,3 +1203,15 @@ extension PVGameLibraryViewController {
 }
 
 enum ArcadeShown { static var original = false }
+
+// 즐겨찾기(게임 md5 로 기억) — 노트20과 같게 홈 두 번째 버튼·Y·「즐겨찾기만」(B)
+enum ArcadeFavs {
+    static let key = "arcade.favs"
+    static var all: Set<String> { return Set(UserDefaults.standard.stringArray(forKey: key) ?? []) }
+    static func has(_ g: PVGame) -> Bool { return all.contains(g.md5Hash.uppercased()) }
+    static func toggle(_ g: PVGame) {
+        var s = all; let k = g.md5Hash.uppercased()
+        if s.contains(k) { s.remove(k) } else { s.insert(k) }
+        UserDefaults.standard.set(Array(s), forKey: key)
+    }
+}
