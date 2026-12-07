@@ -1161,6 +1161,7 @@ final class ArcadeSceneInsertView: UIView {
     // 장면 자리(화면 점 단위)
     private var scTx: CGFloat = 0, scTy: CGFloat = 0, scW: CGFloat = 0, scH: CGFloat = 0
     private var glassRect = CGRect.zero
+    private var panelRect = CGRect.zero                          // 오른쪽 칸에 세워 둔 팩 자리(여기서 들어 기기에 꽂는다)
 
     init(frame: CGRect, slot: ArcadeSlot, scene: UIImage, cart: UIImage?, title: UIImage?,
          logo: UIImage?, box: UIImage?, boxIsHero: Bool, shot: UIImage?, name: String, meta: String, desc: String, cancelLabel: (String, String)?) {
@@ -1173,9 +1174,9 @@ final class ArcadeSceneInsertView: UIView {
 
         // 장면: 노트20처럼 높이 × fitZoom 으로 키우고 아래 맞춤. 4:3 에선 기기·팩 자리가 왼쪽 0.02W~0.56W 안에 들도록 가로 위치만 다시 정한다(README 3절)
         let asp = scene.size.width / max(scene.size.height, 1)
-        let hw = slot.slotW * 0.6, gw = (slot.glass[2] - slot.glass[0]) * 0.3
-        let xs: [CGFloat] = [slot.glass[0] - gw, slot.glass[2] + gw, slot.slotCx - hw, slot.slotCx + hw,
-                             slot.slotCx + slot.floorDx - hw * 1.3, slot.slotCx + slot.floorDx + hw * 1.3]
+        // 팩은 오른쪽 칸에서 오므로 기기(TV·본체·손에 든 몸통)만 왼쪽에 들면 된다
+        let hw = slot.slotW * 0.6, gw = (slot.glass[2] - slot.glass[0]) * (slot.air ? 0.6 : 0.3)
+        let xs: [CGFloat] = [slot.glass[0] - gw, slot.glass[2] + gw, slot.slotCx - hw, slot.slotCx + hw]
         // 기기·TV·바닥 팩이 0.02W~0.55W 안에 다 들게: 넓으면 덜 키운다(화면 높이는 늘 덮음)
         var zoom = slot.fitZoom
         let span = (xs.max()! - xs.min()!) * H * zoom * asp
@@ -1289,29 +1290,14 @@ final class ArcadeSceneInsertView: UIView {
         if !desc.isEmpty {
             y += label(desc, 18, false, UIColor(red: 228 / 255, green: 232 / 255, blue: 244 / 255, alpha: 1), lines: 5, spacing: 5).frame.height + 24
         }
-        let th: CGFloat = 140, gap: CGFloat = 12
-        var rx = tx0
-        if let b = box {
-            let bw = min(boxIsHero ? th * 16 / 9 : b.size.width * th / b.size.height, tw * 0.62)
-            let iv = UIImageView(image: b)
-            iv.frame = CGRect(x: rx, y: y, width: bw, height: th)
-            iv.contentMode = boxIsHero ? .scaleAspectFill : .scaleAspectFit     // 늘리지 않음
-            iv.clipsToBounds = true
-            iv.layer.cornerRadius = 10
-            col.append(iv)
-            rx += bw + gap
-        }
-        if let s = shot, rx + 60 < tx0 + tw {
-            let iv = UIImageView(image: s)
-            iv.frame = CGRect(x: rx, y: y, width: min(th * 4 / 3, tx0 + tw - rx), height: th)
-            iv.contentMode = .scaleAspectFill
-            iv.clipsToBounds = true
-            iv.layer.cornerRadius = 10
-            col.append(iv)
-        }
-        if box != nil || shot != nil { y += th }
+        // 아래 그림 두 장 대신 실제 팩(안드로원판처럼) — 이 팩을 들어 기기에 꽂는다(12/8 대표)
+        let ph = min(CGFloat(170), tw * 0.55 * cartSize.height / max(cartSize.width, 1))
+        let pw = ph * cartSize.width / max(cartSize.height, 1)
+        panelRect = CGRect(x: tx0, y: y, width: pw, height: ph)
+        y += ph
         let oy = max(36, (H - y) / 2 - 10)                     // 칸 전체를 세로 가운데로
         for v in col { v.frame.origin.y += oy; addSubview(v) }
+        panelRect.origin.y += oy
         if let c = cancelLabel {
             hintA = c.0; hintB = c.1
             let lb = UILabel()
@@ -1440,23 +1426,22 @@ final class ArcadeSceneInsertView: UIView {
         var top: CGFloat = finalTop, cartCx = gx, cartScY: CGFloat = 1, sway: CGFloat = 0
         var shadowA: CGFloat = 0, shX: CGFloat = 0, shY: CGFloat = 0
         var free = false
+        var fw = cartW, topRatio: CGFloat = 1
         if el < DOWN {
             let t = CGFloat(el / DOWN)
-            let flat: CGFloat = slot.air ? 1 : 0.38
-            let fx = scTx + (slot.slotCx + slot.floorDx) * scW, fy = scTy + (slot.slotY + slot.floorDy) * scH
             let hoverTop = finalTop - cartH * 0.9
-            if t < 0.10 {
-                free = true; cartCx = fx; cartScY = flat; top = fy - cartH * flat / 2
-                shadowA = slot.air ? 0 : 1; shX = fx; shY = fy + cartH * flat * 0.5
-            } else if t < 0.62 {
-                // 바닥에서 먼저 들어 올리고 → 기울인 채 홈 쪽으로 옮기며(손에 든 듯 흔들림) → 세워서 홈 위에 맞춘다
-                let s = (t - 0.10) / 0.52
-                let sl = ease(min(1, s / 0.30)), sm = ease(max(0, (s - 0.14) / 0.86)), se = ease(s)
-                free = true; cartCx = fx + (gx - fx) * sm; cartScY = flat + (1 - flat) * se
-                sway = 0.16 * sin(.pi * 2 * sm) * (1 - sm * 0.6)
-                let cyy = fy + ((hoverTop + cartH / 2) - fy) * sm - sin(.pi * sm) * cartH * 0.45 - cartH * 0.55 * sl * (1 - sm)
-                top = cyy - cartH * cartScY / 2
-                shadowA = slot.air ? 0 : max(0, 1 - s * 1.7); shX = fx; shY = fy + cartH * flat * 0.5
+            if t < 0.62 {
+                // 오른쪽 칸에 세워 둔 팩을 들어(작아지며 포물선으로) 기기 홈 위로 옮긴다
+                let s = ease(max(0, (t - 0.03) / 0.59))
+                free = true
+                fw = panelRect.width + (cartW - panelRect.width) * s
+                let fh = fw * cartSize.height / max(cartSize.width, 1)
+                cartCx = panelRect.midX + (gx - panelRect.midX) * s
+                let cyy = panelRect.midY + ((hoverTop + cartH / 2) - panelRect.midY) * s - sin(.pi * s) * bounds.height * 0.10
+                sway = 0.10 * sin(.pi * 2 * s) * (1 - s)
+                top = cyy - fh / 2
+                cartScY = fh / max(cartH, 0.001)
+                topRatio = 1 + (slot.cartTop - 1) * s
             } else {
                 let s = (t - 0.62) / 0.38
                 top = hoverTop + (finalTop + 10 * dp - hoverTop) * ease(s)
@@ -1492,14 +1477,12 @@ final class ArcadeSceneInsertView: UIView {
         var q: [CGPoint]
         var thick: CGFloat = 0
         if free {
-            let s = max(0, min(1, (cartScY - 0.38) / 0.62))
             let cyc = crTop + crH / 2
-            let topW = cartW * (0.70 + (slot.cartTop - 0.70) * s), rot = -0.30 * (1 - s) + sway
+            let topW = fw * topRatio, rot = sway
             let raw = [CGPoint(x: -topW * ax / 2, y: -crH / 2), CGPoint(x: topW * ax / 2, y: -crH / 2),
-                       CGPoint(x: cartW * ax / 2, y: crH / 2), CGPoint(x: -cartW * ax / 2, y: crH / 2)]
+                       CGPoint(x: fw * ax / 2, y: crH / 2), CGPoint(x: -fw * ax / 2, y: crH / 2)]
             let c0 = cos(rot), s0 = sin(rot)
             q = raw.map { CGPoint(x: cartCx + $0.x * c0 - $0.y * s0, y: cyc + $0.x * s0 + $0.y * c0) }
-            thick = cartW * 0.11 * (1 - s)
         } else {
             let inset = cartW * ax * (1 - slot.cartTop) / 2
             let l = cartCx - cartW * ax / 2, r = cartCx + cartW * ax / 2
