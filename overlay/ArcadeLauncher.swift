@@ -220,7 +220,7 @@ final class ArcadePad {
         }
     }
 
-    var connected: Bool { return !GCController.controllers().isEmpty }
+    var connected: Bool { return !GCController.controllers().isEmpty || BLEPad.shared.active }
     func name(_ k: String) -> String { return labels[k] ?? k.uppercased() }
 
     // 오락실이 보일 때만 붙이고, 게임으로 넘어가기 전에 뗀다(에뮬 조작과 겹치지 않게)
@@ -1484,6 +1484,10 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         HIDProbe.add("BLE 연결됨 「\(p.name ?? "-")」 → 칸 찾기")
         p.discoverServices(nil)
     }
+    func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
+        HIDProbe.add("BLE 끊김 「\(p.name ?? "-")」 → 다시 붙기")
+        c.connect(p, options: nil)
+    }
     func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
         HIDProbe.add("BLE 연결 실패 「\(p.name ?? "-")」 \(error?.localizedDescription ?? "")")
     }
@@ -1508,6 +1512,8 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
+        if ch.uuid.uuidString == "8655", let v = ch.value { BLEPad.shared.feed(v) }
+        guard HIDProbe.view != nil else { return }   // 시험 화면이 열렸을 때만 기록
         let hex = (ch.value ?? Data()).prefix(40).map { String(format: "%02X", $0) }.joined(separator: " ")
         raw.append("\(stamp()) [\(label)] \(ch.uuid.uuidString) \(hex)")
         rawCount += 1
@@ -1519,6 +1525,154 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         lastVal[key] = hex
         let txt = String(data: ch.value ?? Data(), encoding: .utf8).map { $0.unicodeScalars.allSatisfy { $0.value >= 32 && $0.value < 127 } ? " 「\($0)」" : "" } ?? ""
         HIDProbe.add("값 「\(p.name ?? "-")」 \(ch.uuid.uuidString): \(hex)\(txt)")
+    }
+}
+
+
+// MARK: BLADE PLUS 무선 패드(G-touch 모드, BLE 8650/8655) 풀기 — 12/7 실측
+// 신호는 20바이트이고 칸(0-1·18-19 바이트)마다 고정된 섞기 값이 있다. 가만히 있을 때 값(표)과 XOR 하면 원래 값이 나온다.
+// 원래 값: 2 LX · 3 LY · 4 RX · 5 RY(가운데 0x80) · 6 ZL 세기 · 7 ZR 세기 · 8 단추(A1 B2 X8 Y10 L40? R80) · 9 단추(ZL1 ZR2 −4 +8? L3 20? R3 40?) · 10 십자(1 위·3 오른쪽·5 아래·7 왼쪽)
+
+final class BLEPad {
+    static let shared = BLEPad()
+    static let tableHex = "00309c7de0843817974c9a87a50066ceb2d9e8e27f728cbac553009e4270f9e414e89c56ad6af100eeeb6b936a681ad9a15329b5018b0c55975b2227da874dfa9101feac05ff8a2a8578dad3675b02c5d439bff69b2e7b26d7bb1c042f3990571b905d31355b977604653da277cb27df98eb2199b804d006ce28fdeb97665bea975c05c9aed0517ae251cb954bbd9305dbae022924a41cd5b979083606019d787d7da966e4e6b9f679064032c82b1f22c897aeda7b7a0641d8b76ab579da98480dbef806eb15fec5a7dfb643b3198adb0724da9c988a2916a34fe09dd707457d425f32d50b6e369bd5c80770abcba739f91e00bd893b20082aa2800baa350f57088a7bdf0830f1ece4da5ca75bdc2bf1c1088276e6cab722b6cec1d37e8709b7f0a3ce9abc1a780d80906909cb8347e838125889dab869e90a255eda3265257c870a8989180a354d1a6202984a063b4b9d020a413cedd744045a090fe967580b15a07b5240900797652de82b0b17d636dc7c259c0e31283a2c0b209bd389112cdfd779a6e35c0baf4d9a396d5dacd9969a4e180bcf9a7c30468d3a6a74e1a8d70bfbcbdb04fa37133e481d830d0c0b7930f599be9da293be28a20c143449d4182e9fb308cf52340c3dd76132f58c4717d52b9c9f0ce7bde23a9c9db30c967b90910d688948404e6bd5c59ece7ac10d839dd2458f9c2974b6ba9bbc0dc06bab1ad57d067cffc434bb0e7b34c91623e0b76b5660b0850f8ac6ae5e672430c38a866fc810122c45c2e91eeaa2187df0a2114cea24dcc40b55d0797f5cab11c475ae3a47b53e48db5e0da111c80ed2613cbf462c66935dbb11e2058623cbec953c06c89a7b11fbaf4df0a0f9290c787b3e0912f466de381eea7efb7f8ea0bd12fad23804c071cc2577051ac71318bb635b7aabc60b1f7e75da14131781ef9ad47266d76d944e14b63eeac534e9dd9f4409e86d15bc605b08dc5506a574f5f9d815c6203bd6f0612ca951ba8890162d9d52fae86af884944cbbf016468dbabbf11cddbb07cc6af416c5a67ebd8a9cd6e6f699aac716d5cfddffd9cbdc8eaabe1a4916dec5e6fdd2f0c7add467894e17665c729408451387ccde29c517b058f78a50d116a8a3a6d43c17fe25160e0823af08d0998fed181f1656b9e406ba60b95678541a05b71c0ad367b8a4d7e54fdb1a720e5216958d153c44257def1a8bfacc57d2b8ac4e8d67588a1ad524c1ae050b81df97d000fa1b0b531fdb1917f8a9949b4b551b5b35d259da180cca787a7dae1b98ddf21b18feb8a3d1ac06471be8dbf387e64b0c3bce7f7ffa1cd15c5d83786660d1291c58331d8597c18a0de670b998e0a7c61e6a1cbdbac81b1f09fbd3f89f1eb01d12a2b3d35c1c631977ff1ee6e9783bbf2539c4c57a85781eef2d8a76162f4f7792b080901fd495be8d8f070b84c881cfc01fe883c7ea2754633bf270b77a202be2a083ce1c316a6120f4512058259621cb110af910e7cbff205d4ef23d48feafa2097c8664215dce32ae1ecc179aefbb4b7c21ffd6b6b4192416e59ced9cff22264f1d8f2a25482f2828c78a2449fb47db4ffb2a7b8c86168624ad572198c53af5ac20915de3255de4219b3c3c2391575a6ad1261e7dc28948f20d5d78a687e026239b532bc685ada68984757c2638493f143876ef8956a84c77263b0b7b5871d276d7c6aabb9626f770636af714c357aabc160127fde09b5b46865da90086a3612958b686130c1b8515390f19be29b864611fe5cd6c14a86cff1029d97e8a2c3ccd19c582708c7a2a1dd4b95cf51505e6eb398e772adc79b096a2e967b8fb96c5a12b668f3d760904d0f90f7d7e652bc42cc5d80620d9e4232f085a2bef1f15d334cfb8d8f37ece6a2c33c02b494a80d886a059e4232c7e384708d01b11779a1306882dc6ebeba0aac644a892040c262df1f6a623dcbe37b70c8cbb872e33b083a48923225cea59bdb52ebd613411f2908c36386c8fa92ecc0a544f5b292894b890f34d2f98a87feaf91c1a5cf6b572442febf62645792d6bba3fc9bac22ff3b9d0fe3953f8fc1aa7abd330c76ee26ad7b83cb6456d345e31027f4514b9fbcc45f8c5b8a432726260374a0586b69a970f7a32e0eea25099cb422c3961491232ec412458a8b257c97ace11b832ecac852ec74b654902c627fd335574696bb51dee029f9b18f633d5738d385a192946456d919a34337b43ea4e4bf3a77e588c78346c244158a8b257c97ace11b835538210a763e9c593817fc4573558bac57dc8edbf0d7a7be2b8360caa0413bb60dee80326bca536350908285125b885b69d4b08371c974134b08d46a37bdeb8843771d35f7c42276a0a6848a21737f41abcff912b99f768a2ef91381bcd5a56500c0b8799e9188d3846fccde3e6ad9c2c4a89824b3866868e47da096bdd3960a881396a12589dd57a394aa3b2978e3a171b93f0f1fdba55bc0a92f83b3550f348cedb5a5cae9b49783b566c65bb35db57ba33097ccd3b5bc1e47c7e073271309078c43bbba1543703eb2a1b790877183c2bd83702dddcdb1e71a2f9963d5ad15c191f78409a4f9816753d9b318ceb7665baa88a18bddf3e56310c2875a01c3fa5296ad83ed456f63f1baa281ae67797623ef7a401cbc5a76649567928b03f5da556bae8b3bbbd8877d8c63f628c953d2ef8cb24d869ecb13fa9be2a81e7e448c97a90e74f414f4a743d1d1e8b2199caa98941893910ee36a10a2a5b48d488429b38c70abf5d1c29b2cb5419443cb2080462cd1b83a87b844644e55920c51b25d1b7558bb1184573ef6d990107dee44877da1946a7a0fbf74f50b95b530dfa3846d3185714a92acd56ef943a78477210d3be54d129645c5bb396478843a7b8dda69b98bec8d1eb47b37a8c418f45f4568e0c879847e5c431c247470c1b39908105481e0d7ac18f7562badd872c914848539f3dec72475aaa3a4963486e7a0c7e8e8056eda91d34914896b3dd8f0607ea7f7adac48848dbbeaa999f32d927cb31f07a48fee01be16f1b98472d2b54b049bc8144a9d9db22e8b58cf2384a107bc343786110a96d9a972a4a296536cc67b60e001a8a9b0c4a5160db56884bc665358df0974ac3fa4c80cf3a09592f1cb1584ad016d6a906749a2c71381ebd4ad6f7f188228bcbc98a7cdfad4baa8fbd2eebaa394f6cd6a87b4bceb34f1f5b45eda127e588944bcf44f185db5bd7ddae6e1c784bd8ec255a1beaab871a9cce124bf25676c8a80dda6ef0b7d7a14c48c2307068b85f5984dcceb34cb47fc52ad6fdbb870377d05c4e45b003b11bf4e53b0a8895c24e467c0db9583b3688caf379714e9c712cd109eb3383e43cad274f6cbfe58e2e010994996859984fd70250b7da9914e87964b31952b4665e7786f3bfbe7ca9091e52cb2b0b5c61c906ebd9a6271352f9f8a7d5fba50e86abc850df53a5b3cf22d9e8e2ff728cbac55433efedf72bd6cf952be86e5b54af157ed7c7cda9b1e256abbb54dc8749d67a1d5103d52b81a7564387c91885cf69bb23bcdff85669800bfb0cb966d5b4f6efec56b5f5ee1ecb8caf9d7bbd471256bd2f0daf4f278014cf0b3b31570761b4275a682935b243fa6e580f9afce20a7b1a7c8173799a5838c82f79e02228de0f2f9521585ced6a78a70c4e5a57b647e659863248206d0a10491d7c2ad959fd338f96ed2ac278512b5b2b5a3b7c8d861b3cfb2633d868c45aba22c0555a47f949d8beeb0c5adb004b0e09fb2a199b059c6a5b4c99c0e8526150a9c789aab95b6cbcadced6100ed773199b725d1e68dfc62af052ff989e88cf5d4a6a6485483e9c69c98c9b0a5edd117c748939bf2534b976915f3628257f3e1a72070c07fd805fcd8e12eec3c1311eb5aa29b0601165b6a404b588d7854ffddf60192719e22b078ec09bdfaa8b60f6fc4d1b0faa1e89552b37a461cd0bfbfd8092289bb48acda3625e63b7bff6d7e285c60be80c6275105360092af7336c3945b662b22f8d7c122845b238f02a8464bbaa8450dc40af10f6e65e7b64fadc9d378c46edbaf7da8d2c6509e174dbfd2b178f3b2fa5b5653f2464f7a42f9898efe242ff6602f36f98fd26ec282d8b7a9866d88b3bf7cf86fde885b327716763eaa4dad2e9b861457c296e680ddb731652091759570ce2ac68c55f8e4a130f4acfc92b532c690412d80bb546f12c491bedeb6942d5deea0f1c19d778293f4d69b777b117b61e4c78cdf8a4c969d4bc2d16887fb086d21070a869d85adc583535fccaf5f4cd6a6a055cdd793826216920db95366a19c2b01171e3296fecb46bb26a1dcc3558aba6dfe1ba59a1916a24084fc7a808d88b5ada58186a8a4327aaff430accc1fb0eea6c9d13ff19bda7b769187295096dcb5b0f2ba584baf88a9083106e3ec0abfb62382617feaa852c6e54e5f6220d4019738f536e737069edeab805361d4b0899b87a70c90ffd4e321a5b892f41237a7105b54e6a2b2dca5ac3d85297710ea5d6aa0a219b8940597e2f71c8ccb522c10eb77eb9d378fc72e552f8ac8517086658363b3272e7732f085ab544b43d8dab3672fb08cfca26abcde9a5818a4973d281c4c6dbca64f367a4aa8675fbf827c71d427dbaaefb8dde77642b8b285e96c9ec9e4490f87765860e823ca086eee659ce6e77730ad4818c194a02985cab2f77bc20bbb6bc190e4fba10e5e978353a6c91750c3353b3981caa785a358e5dc4b031bfa7308c3279e53043f966da0b77587b3f9879e5f771d73f1a3787959a683a7a09a481ebb39ad478939a08817a9590132301a91571396a86767ade4471d4f8ea439bb98ca5057b02808bc7098629d6799458d17b72e576ab9aa3cbc79993aeb27e8ac968058b0079b1548f1aa87feb2a44eb55c818d187d81018831669b84913385d500d6cf9e48462a1d46934db4c8959d42ffa84acf3ef67eed7cf99c1cd6f7a860723176007394927b0caa98d880341a456b690ba5a46cbde7b883d5b33362d882585ba2695cf885a5073d73a99657a3728ac2a89151d929106da362f2607d2f089420f7d8e80566da91d3491a98958c367e5866fb1cfa0ed0c1d89e46f2d85d837ec4401a36cac8a10b5cee8ce2228a56a0a83878a4191bcb8a8816fd88aa381248a619499ac130afcf9d1cabf968ab2330f95288c599362d854518aefd4503dec9956c826c84b1a8b1b2d0a79496c4eb2f4479ba18b48e220341d06926c534291c08b725479db1bc93884b74ee1a38beae69e0b130ad8c05895381d8bf6e7791f2ed82e90bcb6c1788c074b9b7a296dd09afed4a6718ce41ffed6199cc299a28b4ab38e35c3e77c250ab96770b5e3208ea7bf658b496a6af991d089d08ed8f2282c4c424f22fdb6f8f88f2cb1cc439a2fd97cbfc959dc8fc230c35290f0287947bd4a4a9103a357da2abac963e0544ca59154322ffe51c400d9cfbb2a799301c7e909d0044c58d041640d9310baac739f3dfbaa80a7b4b8940385c617443709b8a1d1cc6c94b48411545b75d18aa41edb7995094af432ff95febee7769f4996057e0a2f6f0a1800e407a78b96ed0307a31418d493a78aa3e497e9cdda0246cccb4831e0d7ca97f18491f2c45ac0ddabf8ee3c98486337571e3ae30befa023aa98738c15ea271eb861ea0efb7199cad0333a1f59da988cca787a9a3b0dfad04f2726a8bd9939239a6c9fd54c6e24048df92bea579b5a4cf54ecf1e8fad4f7ad2cc9b7a0c5e777472cb0c864924a79c456ae46adfdd3771615c63e19c96466e20032b07f993548a6e9cfd4f9dfaef871b8a77d9dd299efc453ef214dcd188ca68bdc89f56559e773703ebaa1b7908779f5e0cd53e8d5317fcf52dc649a3a336c600ab469fe94160293aa542f4294a0d9371effac606c7a6332e421fe4f36560baaa75b1a65471ac1f9a498424ed67773da65f351221c3b112cd748a6f90a6e93f255af732b08addb97c1ea71872e82aa30de5750e9f3cbfa7de685f0669585b405b9ba338a824dff50afb8d75feb87a5610a8289298f855202c9956a6877ca8399e7a5e6a611abd3d494277a8b09616bfc572e7ffd292685aa9012ac40857b75adc39f0c866a902d55e2977255a9a7544a8aea98d045106b83bedd2e6274685a9c5888f6f587765a08dcc7946a9e9299871686f8239d8bbb688a9e9981739f7398b76d97f481aaa0304d1a9ad993879185836a7aa17d2b8033a4837ead9d87516aa68ab4b0f693147fd3fe646c2ab1d11fc264d279f37414b4754ab575e5a866f65bcc67292cadbab5efd823902e6c8784e898506abbc1a3c1debc2439a0f78d974abf293bff021db0c85a95c90b8ac01a0c353485fb79c667b772fac2e486f8d3d392322f75c7694ac6b137f55cfc7a55c86a1d22aac7637111480bacc298a522873ac766d2aad38053e9a4592212bacb3f2a8bd183f1ce5fe7b9661ad084b1b0052020b382b7957c0ad6de7f992cb26da867c768210ad82f9238f176c08976cb6b97eade954f94eb817e47a770ea23baf8d18d745994c3b36bb4c1c1eafb33791b2e99fbb7c912c3b36b10a9696d2886042f012e0a46cb12bb807b594273567a989c3c5b14a0b43004f8b09dad8b63fe8b15f5f357d13ff2b7e880b990cb1d8b95009db0851cae9b78965b318f4a9ad9e5f6ebcbdc7cb65b3ec2240f8011de32cd6cfa901b47e99408bf9373a8cc59a68aeb4bd67393a391ffa817bab0c0cb501854628022c57a0e9833b0eb5a86daac5f053cff896332a56b6c90789bb7b6a96554da8baa5b7221e3aecf6d679a1094e2a7fb759350e9826474cd05429b21fb7e300cba6d9c3011c19a891c8b80a5fb5472967031b87857077b81b3aecbb44fde436242c5e9fb9190104999932e972a318b5c9b9c3e1f4d0dfa28a2c89db9b75b9e202f315d6e8cc9803b9b689b9e9e3772a378b1ec0bab29c85b9ea52780f376b12a69875a33bba2289c84b00838d132f2ccb62bd6a5a5c98757464d336b7ca85bd6bfd02cbd3a9a7987d619246bf64b14c6c97b13687617eb2aac1f38a941e39f20ac58398f178c1f9c62e0016832798c07007f0c2f04729564f29812eee0590eac333752edcf614351d1148a5c9c4a1364611693bedd1891298dcc50c2ec249fa10674ffcb527c9c6e546ee11b40e788dd5496ce5c6f857a1f314eb0b4b1e9f3b46c73cad4a2147f02d0b84ce6c58c7a8e4a1f68bed393055684834c7aa0387c4f4e9fc86672c7915c7f978670c2cac11fbdeeae868c801a6feab6aaee378c75c89e7c808b489f06124a9f7bac5cc28c842fb83997729f23a963e7fa3c84af16cba0b6bf6786b97afccc890e61e38b8bb27aab9972a3fc8a1cf5d09190b1bf6b3ffdd46c8ce8bbbd79b3edf8eee0984cac93e406b0a5e9bfa88ad9955aaca2ca759d28b9871b3aaf87917ca328e92dd16c80b31789884a1cae8ff05c7b789288743c12826caea3b234bca68fb8359128e80cb5ba536e07ce28f4d2155a829cbb56b2b68bdc5b8eba17393b2cc081459c4cdca9af23ae979b3cc7ed7e1caec4b841abac23b3accd678e7a3cb471993aeb2bf6bccf474e906bdb5beca769e9699cd08e81fcb23bfe3e77a8e5d4bcdf202d0ac38e4bb1aaa54d587ce65511c05e73c8cb3ed839b6aced81900d72288385c25a88b47cf54adcaf10fc7308927c3caa3d0288a14175fdf47d728a7b12ad0c647a9b9e0f57efbb1065588d0fec8af0a3e73c9e73af9ab89d25cca34dbd11940491e939063d2c9050643fac4a27c64f2696cd2d2fe4a0dff0fa69aa4482c98d2de1f95263ba9cb9be1d9bfaad3690709ea5377d6b37777ab56d501de1a1b90eb38250c373196d5b35877a8d95e795af7b0147cd666cb5bb64e41537e87858c4ed67bde9af2fbb09af86786e2acd68e09885044e55a5be7ac9a25d6bbc4b113e85037e54ff859a2d6d6d9e01e78262b3db02dcb00d6f25db243552d6990b6f9d743d75e5bb33f58523bed92c39449d7a8bd62fd99b81c6dfb73f8c1d7ed92180afa2fec4b1a94678ed8011701cface104379a4cb47dd806909308f0fc1c4b4c2d74d1d8ae2918830d7e42eb9ca9969ad9c859a014cc3b70b5636914a9da7a880f6e93d9fcbb9e79726cdae17731c6151521aeb790cc2cdaeafecaddc7e6a918473d8ae3daec457ef8a9d9dba2e8b58cf2db0e23973a1afc3782a10af7c9db2dc9e80d23d04188570dbd9ddb432194aec540f5e8a899b2f1db4abda019de0f302c93696470dc1567b9d73899d1ec400ddf67dca61b130b02aab37ba947a49ddcc7263ed9920e00cf0b89dad8dcfc551ea4dcb43a947c7bfa99dd8d4928397f5eb10685f6cdd9de9bd1dd0ced3c033fe1c9a54be0f81980c515f6679946885c6fe188a9d8d6ac681eac511f3c86e2e8b887d674f85d5a692b99f6e3b93ba3fce007f99137751f4ce495b2882c558dbd59d98ad363e5021ebab8aeb81f0a5fab83a9e5a7ee223afacd344ed6d07d15e5a8b4091f3931e955e494bdd9e5eb76662b1c1a1efef9fc7b09e748519cca490fe7029e993a68e7b79cfda036fc05775ea71976e7c80184d6ba12ba9a96d8579fe854fb03a609fab519b66d57b0e8668d3aef393a3752b16f11cae8ebd0b3434a23f000646777f4e94bafcdb877fca7af6dd989b0e9c8d1dcd9df39d8910ed5195ae9f964e1b7dc8ca9178d039eabea23dc1dccc7e41a5fa829778dea3fb606333bf392559739e8afea782114a7eb2d32fa4da872a3eaad73af99b806e5bd6857c19eeb0fbbe31ab7aeaba2be197d72ebc5064eaa5af6391bb4b8666cebf969384a9961f28bab999e95ecce4c750cda3c183ab22c26d6ed4145a6c967ed0ba81eaeeed5ee41da1cd32856bb549ecafed9ee62f9f0fe391916bf49d1aa2def3b4526eb045c3fab51ebed10efcaa8ffaee7fc2c6988863523efcf42f0dc55a82a913824dd8ef0469419e925af0bb9838ead76f0e8f0231d841d1c6a2f1dff9df0ebcddc0405bb9d6fb019574df310933f4ab885af2c7f4673b6f347c5665e37e82fdd0c9086d0f3ceae829753e13db58aa1fbf6f5549297ab1dac138a7cf9d1caf58a62e02e0942899b3136aa82f60aa2001db7c7e01ae7aaaab7f61640eb179ef924579e4a381bf627dd7287d609d62c5e0fb89bf75d8dec781d4fd728b38d5dbdf7e95d32188b1701b819fa5d6cf8f982901048d8189a5b928745f91ca7d9f4f9783d6b8c9ee26df994b7516bd6fdb8139686fab7f998df75c806abfe8b1b2caa1afa0ab7d10ecb5b03bac8b7ead9fa342799a519627f00e91bbcabfa569efa6d2a13deab1d5b4f09fa62c7696ec86c7c90f93ee66afa71283f69278a508fdbd2870cfabda3d70b1adc3743ac0c2e4bfb6849a8ca4b5b7ec986bb6b42fb813c6d791a3569582c78d316fb886e622dd4d3a517aa659c8efba6cab4f139f1dd48986afb28fbd6ff85f6f4aa08586bb4e8c8fbe6e3f70caefebb0e66a85c45fbec4e72a90609cd2b96df38b8fbf814d9e63baa66aa1c8fe209fc60c16497e768976998c0b0edfc999f55a53cf3146b8b4b1e9ffca93e6a85d6bf0eae932677d9fdae953e2439aab25ab264cdd1fe09913cd60218197b31796b07fe261c3d02e675b6b39e7ace89fe66eca5f919f889eaab68cbdffeed26be42e86b59f921a6dcc7feee70e3293417a8ee49571e99fef09897130afc79d1cabf9656ff265470f9b434b65858fe75bdff31f9701bc885d4ca675a3790"
+    var table: [UInt32: [UInt8]] = [:]
+    var learned: [String: String] = [:]
+    var held = Set<String>()
+    var lastPacket = Date.distantPast
+    var lastChange = Date()
+    var lastRaw: [UInt8] = []
+    var onState: ((String) -> Void)?
+    var icadeView: UIView?
+    var icadeCount: [Int: Int] = [:]
+    var wasActive = false
+    var watchdog: Timer?
+
+    init() {
+        var i = tableHex.startIndex
+        func byte(_ a: String.Index) -> UInt8 { return UInt8(tableHex[a..<tableHex.index(a, offsetBy: 2)], radix: 16) ?? 0 }
+        while tableHex.distance(from: i, to: tableHex.endIndex) >= 26 {
+            var bytes: [UInt8] = []
+            var j = i
+            for _ in 0..<13 { bytes.append(byte(j)); j = tableHex.index(j, offsetBy: 2) }
+            table[BLEPad.key(bytes[0], bytes[1], bytes[2], bytes[3])] = Array(bytes[4...])
+            i = j
+        }
+        learned = (UserDefaults.standard.dictionary(forKey: "arcade.blepad.learn") as? [String: String]) ?? [:]
+        for (k, v) in learned {
+            guard let kk = UInt32(k, radix: 16) else { continue }
+            let arr = stride(from: 0, to: v.count, by: 2).compactMap { UInt8(String(v[v.index(v.startIndex, offsetBy: $0)..<v.index(v.startIndex, offsetBy: $0 + 2)]), radix: 16) }
+            if arr.count == 9 { table[kk] = arr }
+        }
+        watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+    }
+
+    static func key(_ a: UInt8, _ b: UInt8, _ c: UInt8, _ d: UInt8) -> UInt32 {
+        return UInt32(a) << 24 | UInt32(b) << 16 | UInt32(c) << 8 | UInt32(d)
+    }
+
+    var active: Bool { return Date().timeIntervalSince(lastPacket) < 2 }
+
+    func tick() {
+        if !active && !held.isEmpty { apply([]) }
+        if active != wasActive { wasActive = active; ArcadePad.shared.onChange?() }
+    }
+
+    func feed(_ data: Data) {
+        guard data.count == 20 else { return }
+        let b = [UInt8](data)
+        lastPacket = Date()
+        if !wasActive { wasActive = true; ArcadePad.shared.onChange?() }
+        let k = BLEPad.key(b[0], b[1], b[18], b[19])
+        guard let ref = table[k] else {
+            // 처음 보는 칸: 1초 넘게 아무것도 안 누른 상태면 가만히 있는 값으로 배워 둔다
+            if held.isEmpty && Date().timeIntervalSince(lastChange) > 1 {
+                let v = Array(b[2...10])
+                table[k] = v
+                learned[String(format: "%08X", k)] = v.map { String(format: "%02X", $0) }.joined()
+                if learned.count % 10 == 0 { UserDefaults.standard.set(learned, forKey: "arcade.blepad.learn") }
+            }
+            return
+        }
+        var p = [UInt8](repeating: 0, count: 9)
+        for i in 0..<9 { p[i] = b[i + 2] ^ ref[i] }
+        lastRaw = p
+        let lx = Int(p[0] ^ 0x80), ly = Int(p[1] ^ 0x80), rx = Int(p[2] ^ 0x80), ry = Int(p[3] ^ 0x80)
+        var now = Set<String>()
+        let b8 = p[6], b9 = p[7], hat = p[8] & 0x0F
+        if b8 & 0x01 != 0 { now.insert("A") }
+        if b8 & 0x02 != 0 { now.insert("B") }
+        if b8 & 0x08 != 0 { now.insert("X") }
+        if b8 & 0x10 != 0 { now.insert("Y") }
+        if b8 & 0x40 != 0 { now.insert("L") }
+        if b8 & 0x80 != 0 { now.insert("R") }
+        if b9 & 0x01 != 0 || p[4] > 0x60 { now.insert("ZL") }
+        if b9 & 0x02 != 0 || p[5] > 0x60 { now.insert("ZR") }
+        if b9 & 0x04 != 0 { now.insert("-") }
+        if b9 & 0x08 != 0 { now.insert("+") }
+        if b9 & 0x20 != 0 { now.insert("L3") }
+        if b9 & 0x40 != 0 { now.insert("R3") }
+        if [8, 1, 2].contains(hat) || ly < 64 { now.insert("up") }
+        if [2, 3, 4].contains(hat) || lx > 192 { now.insert("right") }
+        if [4, 5, 6].contains(hat) || ly > 192 { now.insert("down") }
+        if [6, 7, 8].contains(hat) || lx < 64 { now.insert("left") }
+        if ry < 64 { now.insert("rup") }
+        if ry > 192 { now.insert("rdown") }
+        if rx < 64 { now.insert("rleft") }
+        if rx > 192 { now.insert("rright") }
+        apply(now)
+    }
+
+    func apply(_ now: Set<String>) {
+        guard now != held else { return }
+        let down = now.subtracting(held), up = held.subtracting(now)
+        held = now
+        lastChange = Date()
+        for n in down { emit(n, true) }
+        for n in up { emit(n, false) }
+        let raw = lastRaw.map { String(format: "%02X", $0) }.joined(separator: " ")
+        onState?("누름: " + (held.isEmpty ? "없음" : held.sorted().joined(separator: " ")) + "   [" + raw + "]")
+    }
+
+    // 오락실 화면
+    static let arcadeMap: [String: PadButton] = ["A": .a, "B": .b, "X": .x, "Y": .y, "L": .lb, "R": .rb, "+": .menu,
+                                                 "up": .up, "down": .down, "left": .left, "right": .right,
+                                                 "rup": .zoomIn, "rdown": .zoomOut, "rleft": .rotL, "rright": .rotR]
+    // 게임(Provenance iCade 통로): 0 위 1 오른쪽 2 아래 3 왼쪽 · 4 rightTrigger 5 leftShoulder 6 leftTrigger 7 rightShoulder 8 buttonY 9 buttonB 10 buttonX 11 buttonA
+    // 스위치 배치 → 위치대로: 아래 B=buttonA · 오른쪽 A=buttonB · 왼쪽 Y=buttonX · 위 X=buttonY
+    static let icadeMap: [String: Int] = ["up": 0, "right": 1, "down": 2, "left": 3, "B": 11, "A": 9, "Y": 10, "X": 8,
+                                          "L": 5, "R": 7, "ZL": 6, "-": 6, "ZR": 4, "+": 4]
+
+    func emit(_ n: String, _ down: Bool) {
+        if down, let t = ArcadePad.shared.target, let pb = BLEPad.arcadeMap[n] { t.pad(pb) }
+        guard let idx = BLEPad.icadeMap[n] else { return }
+        let c = (icadeCount[idx] ?? 0) + (down ? 1 : -1)
+        icadeCount[idx] = max(c, 0)
+        if down && c != 1 { return }
+        if !down && c > 0 { return }
+        sendICade(idx, down)
+    }
+
+    func sendICade(_ idx: Int, _ down: Bool) {
+        if icadeView == nil { setupICade() }
+        guard let v = icadeView as? iCadeReaderView else { return }
+        let list = down ? v.onStates : v.offStates
+        guard idx < list.count else { return }
+        v.insertText(String(list[idx]))
+    }
+
+    func setupICade() {
+        if PVSettingsModel.shared.myiCadeControllerSetting != .standard {
+            PVSettingsModel.shared.myiCadeControllerSetting = .standard
+        }
+        PVControllerManager.shared.resetICadeController()
+        func find(_ v: UIView) -> UIView? {
+            if v is iCadeReaderView { return v }
+            for s in v.subviews { if let f = find(s) { return f } }
+            return nil
+        }
+        for w in UIApplication.shared.windows { if let f = find(w) { icadeView = f; break } }
+        HIDProbe.add("게임 입력 통로(iCade) " + (icadeView == nil ? "못 찾음" : "연결"))
     }
 }
 
@@ -1571,6 +1725,7 @@ final class ArcadeHIDTestViewController: UIViewController {
         guide.text = "「단추 안내 시작」을 누르세요"
         view.addSubview(guide)
         HIDProbe.view = text
+        BLEPad.shared.onState = { [weak self] st in self?.guide.text = st; self?.guide.textColor = ArcadeLayout.gold }
         let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장", "BLE 찾기", "단추 안내 시작"]
         for (i, t) in titles.enumerated() {
             let b = UIButton(type: .system)
@@ -1705,6 +1860,8 @@ extension PVGameLibraryViewController {
         vc.library = self
         vc.modalPresentationStyle = .fullScreen
         present(vc, animated: false, completion: nil)
+        _ = BLEPad.shared
+        BLEProbe.shared.start()   // BLADE PLUS(G-touch) 무선 패드 자동 연결
     }
     @objc func showArcade() {
         ArcadeShown.original = false
