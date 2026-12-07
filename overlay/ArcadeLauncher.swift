@@ -1291,11 +1291,13 @@ final class ArcadeSceneInsertView: UIView {
             y += label(desc, 18, false, UIColor(red: 228 / 255, green: 232 / 255, blue: 244 / 255, alpha: 1), lines: 5, spacing: 5).frame.height + 24
         }
         // 아래 그림 두 장 대신 실제 팩(안드로원판처럼) — 이 팩을 들어 기기에 꽂는다(12/8 대표)
-        let ph = min(CGFloat(170), tw * 0.55 * cartSize.height / max(cartSize.width, 1))
+        // 팩은 남은 세로 폭을 다 채우게(위 40·아래 44 여백, 칸 폭은 넘지 않음, 비율 그대로) — 12/8 대표 「팩을 좀 더 크게. 남은 세로 폭에 맞게」
+        let topM: CGFloat = 40, botM: CGFloat = 44
+        let ph = max(80, min(H - topM - botM - y, tw * cartSize.height / max(cartSize.width, 1)))
         let pw = ph * cartSize.width / max(cartSize.height, 1)
         panelRect = CGRect(x: tx0, y: y, width: pw, height: ph)
         y += ph
-        let oy = max(36, (H - y) / 2 - 10)                     // 칸 전체를 세로 가운데로
+        let oy = max(topM, (H - y) / 2)                         // 다 채우면 위 여백, 남으면 세로 가운데
         for v in col { v.frame.origin.y += oy; addSubview(v) }
         panelRect.origin.y += oy
         if let c = cancelLabel {
