@@ -5,6 +5,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 150
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: launcher
       - name: 쓸 수 있는 Xcode 목록과 고르기(가장 낮은 판 — iOS 12 대상)
         run: |
           ls -d /Applications/Xcode*.app || true
@@ -70,7 +73,7 @@ jobs:
       - name: 방과후 오락실 화면 붙이기(overlay/ArcadeLauncher.swift → 목록 화면 파일 끝, 훅 3곳)
         run: |
           F="Provenance/Provenance/Game Library/UI/Game Library/CollectionViewController/PVGameLibraryViewController.swift"
-          cat overlay/ArcadeLauncher.swift >> "$F"
+          cat launcher/overlay/ArcadeLauncher.swift >> "$F"
           perl -i -pe 's/^(\s*)isInitialAppearance = true$/$1isInitialAppearance = true\n$1addArcadeButton()/' "$F"
           perl -i -pe 's{^(\s*)// Warn non core dev users if they.re running in debug mode}{$1presentArcadeIfNeeded()\n$1// Warn non core dev users if they\x27re running in debug mode}' "$F"
           perl -0 -i -pe 's/(func databaseMigrationFinished\(_: Notification\) \{\n\s*MBProgressHUD\.hide\(for: view!, animated: true\))/$1\n        presentArcadeIfNeeded()/' "$F"
