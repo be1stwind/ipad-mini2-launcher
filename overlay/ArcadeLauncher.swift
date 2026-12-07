@@ -1173,19 +1173,19 @@ final class ArcadeSceneInsertView: UIView {
 
         // 장면: 노트20처럼 높이 × fitZoom 으로 키우고 아래 맞춤. 4:3 에선 기기·팩 자리가 왼쪽 0.02W~0.56W 안에 들도록 가로 위치만 다시 정한다(README 3절)
         let asp = scene.size.width / max(scene.size.height, 1)
-        let hw = slot.slotW * 0.6, gw = (slot.glass[2] - slot.glass[0]) * 0.2
+        let hw = slot.slotW * 0.6, gw = (slot.glass[2] - slot.glass[0]) * 0.3
         let xs: [CGFloat] = [slot.glass[0] - gw, slot.glass[2] + gw, slot.slotCx - hw, slot.slotCx + hw,
                              slot.slotCx + slot.floorDx - hw * 1.3, slot.slotCx + slot.floorDx + hw * 1.3]
         // 기기·TV·바닥 팩이 0.02W~0.55W 안에 다 들게: 넓으면 덜 키운다(화면 높이는 늘 덮음)
         var zoom = slot.fitZoom
         let span = (xs.max()! - xs.min()!) * H * zoom * asp
-        if span > W * 0.53 { zoom = max(1, zoom * W * 0.53 / span) }
+        if span > W * 0.52 { zoom = max(1, zoom * W * 0.52 / span) }
         scH = H * zoom
         scW = scH * asp
         scTy = -(scH - H)
         let lo = xs.min()! * scW, hi = xs.max()! * scW
         var tx = W * 0.30 - (lo + hi) / 2
-        if tx + hi > W * 0.55 { tx = W * 0.55 - hi }
+        if tx + hi > W * 0.54 { tx = W * 0.54 - hi }
         if tx + lo < W * 0.02 { tx = W * 0.02 - lo }
         scTx = min(0, tx)
         sceneLayer.contents = scene.cgImage
@@ -1259,55 +1259,59 @@ final class ArcadeSceneInsertView: UIView {
         cartLayer.bounds = CGRect(origin: .zero, size: cartSize)
         cartBox.addSublayer(cartLayer)
 
-        // 오른쪽 글자(로고·제목·정보·소개 4줄·큰 그림/게임 화면 두 칸)
-        let tx0 = W * 0.58, tw = W - tx0 - 30 * dp
-        var y = 40 * dp
+        // 오른쪽 글자: 로고·제목·정보·소개·큰 그림/게임 화면 — 아이패드는 세로가 넉넉해 크게 쓰고 칸 전체를 세로 가운데에(12/8 대표 「화면이 많이 비는데… 타이틀을 좀 더 크게, 폰트 글씨도 좀 키워」)
+        let tx0 = W * 0.585, tw = W - tx0 - 28
+        var y: CGFloat = 0
+        var col: [UIView] = []
         if let l = logo {
-            let ls = min(tw / l.size.width, 78 * dp / l.size.height)
+            let ls = min(tw / l.size.width, 150 / l.size.height)
             let iv = UIImageView(image: l)
             iv.frame = CGRect(x: tx0, y: y, width: l.size.width * ls, height: l.size.height * ls)
-            addSubview(iv)
-            y += iv.frame.height + 10 * dp
+            col.append(iv)
+            y += iv.frame.height + 18
         }
-        func label(_ s: String, _ size: CGFloat, _ bold: Bool, _ color: UIColor, lines: Int) -> UILabel {
+        func label(_ s: String, _ size: CGFloat, _ bold: Bool, _ color: UIColor, lines: Int, spacing: CGFloat = 0) -> UILabel {
             let lb = UILabel()
-            lb.text = s
-            lb.font = bold ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size)
-            lb.textColor = color
+            let ps = NSMutableParagraphStyle()
+            ps.lineSpacing = spacing
+            ps.lineBreakMode = .byTruncatingTail
+            lb.attributedText = NSAttributedString(string: s, attributes: [
+                .font: bold ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size),
+                .foregroundColor: color, .paragraphStyle: ps])
             lb.numberOfLines = lines
-            lb.lineBreakMode = .byTruncatingTail
             let fit = lb.sizeThatFits(CGSize(width: tw, height: .greatestFiniteMagnitude))
-            lb.frame = CGRect(x: tx0, y: y, width: tw, height: lines == 1 ? ceil(size * 1.25) : min(fit.height, ceil(size * 1.3 + 2 * dp) * CGFloat(lines)))
-            addSubview(lb)
+            lb.frame = CGRect(x: tx0, y: y, width: tw, height: ceil(fit.height))
+            col.append(lb)
             return lb
         }
-        _ = label(name, 24 * dp, true, .white, lines: 1); y += 32 * dp
-        _ = label(meta, 13.5 * dp, false, UIColor(red: 1, green: 205 / 255, blue: 150 / 255, alpha: 1), lines: 1); y += 24 * dp
+        y += label(name, 34, true, .white, lines: 2).frame.height + 8
+        y += label(meta, 19, false, UIColor(red: 1, green: 205 / 255, blue: 150 / 255, alpha: 1), lines: 1).frame.height + 14
         if !desc.isEmpty {
-            let d = label(desc, 13 * dp, false, UIColor(red: 228 / 255, green: 232 / 255, blue: 244 / 255, alpha: 1), lines: 4)
-            y += d.frame.height + 12 * dp
+            y += label(desc, 18, false, UIColor(red: 228 / 255, green: 232 / 255, blue: 244 / 255, alpha: 1), lines: 5, spacing: 5).frame.height + 24
         }
-        let th = 84 * dp, gap = 12 * dp
+        let th: CGFloat = 140, gap: CGFloat = 12
         var rx = tx0
-        let ty = max(y, H * 0.58)
         if let b = box {
-            let bw = min(b.size.width * th / b.size.height, tw * 0.5)
+            let bw = min(boxIsHero ? th * 16 / 9 : b.size.width * th / b.size.height, tw * 0.62)
             let iv = UIImageView(image: b)
-            iv.frame = CGRect(x: rx, y: ty, width: bw, height: th)
-            iv.contentMode = boxIsHero ? .scaleAspectFill : .scaleToFill
+            iv.frame = CGRect(x: rx, y: y, width: bw, height: th)
+            iv.contentMode = boxIsHero ? .scaleAspectFill : .scaleAspectFit     // 늘리지 않음
             iv.clipsToBounds = true
-            if boxIsHero { iv.layer.cornerRadius = 8 * dp }
-            addSubview(iv)
+            iv.layer.cornerRadius = 10
+            col.append(iv)
             rx += bw + gap
         }
-        if let s = shot, rx + 40 * dp < tx0 + tw {
+        if let s = shot, rx + 60 < tx0 + tw {
             let iv = UIImageView(image: s)
-            iv.frame = CGRect(x: rx, y: ty, width: min(th * 1.5, tx0 + tw - rx), height: th)
+            iv.frame = CGRect(x: rx, y: y, width: min(th * 4 / 3, tx0 + tw - rx), height: th)
             iv.contentMode = .scaleAspectFill
             iv.clipsToBounds = true
-            iv.layer.cornerRadius = 8 * dp
-            addSubview(iv)
+            iv.layer.cornerRadius = 10
+            col.append(iv)
         }
+        if box != nil || shot != nil { y += th }
+        let oy = max(36, (H - y) / 2 - 10)                     // 칸 전체를 세로 가운데로
+        for v in col { v.frame.origin.y += oy; addSubview(v) }
         if let c = cancelLabel {
             hintA = c.0; hintB = c.1
             let lb = UILabel()
