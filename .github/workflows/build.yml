@@ -1,4 +1,4 @@
-name: Provenance 2.1.0 원본 빌드 (아이패드 미니 2, iOS 12, 탈옥용 가짜 서명)
+name: Provenance 2.1.0 + 방과후 오락실 빌드 (아이패드 미니 2, iOS 12, 탈옥용 가짜 서명)
 on: [workflow_dispatch]
 jobs:
   build:
@@ -67,6 +67,15 @@ jobs:
           # iOS 14 전용 타입을 쓰는 프로토콜 속성 3개에 사용 가능 표시(새 Swift 가 오류로 봄)
           perl -i -pe 's/^(\s*)(var (?:keyChangedHandler: GCKeyboardValueChangedHandler|mouseMovedHandler: GCMouseMoved|touchedChangedHandler: GCControllerButtonTouchedChangedHandler)\?)/$1\@available(iOS 14.0, tvOS 14.0, *)\n$1$2/' PVSupport/Sources/PVSupport/EmulatorCore/Features/Controls.swift
           grep -n -B1 -E "keyChangedHandler|mouseMovedHandler|touchedChangedHandler" PVSupport/Sources/PVSupport/EmulatorCore/Features/Controls.swift
+      - name: 방과후 오락실 화면 붙이기(overlay/ArcadeLauncher.swift → 목록 화면 파일 끝, 훅 3곳)
+        run: |
+          F="Provenance/Provenance/Game Library/UI/Game Library/CollectionViewController/PVGameLibraryViewController.swift"
+          cat overlay/ArcadeLauncher.swift >> "$F"
+          perl -i -pe 's/^(\s*)isInitialAppearance = true$/$1isInitialAppearance = true\n$1addArcadeButton()/' "$F"
+          perl -i -pe 's{^(\s*)// Warn non core dev users if they.re running in debug mode}{$1presentArcadeIfNeeded()\n$1// Warn non core dev users if they\x27re running in debug mode}' "$F"
+          perl -0 -i -pe 's/(func databaseMigrationFinished\(_: Notification\) \{\n\s*MBProgressHUD\.hide\(for: view!, animated: true\))/$1\n        presentArcadeIfNeeded()/' "$F"
+          grep -n "addArcadeButton()\|presentArcadeIfNeeded()" "$F"
+          test $(grep -c "presentArcadeIfNeeded()" "$F") -ge 3
       - name: 패키지 맞추기 따로 돌려 오류 보기
         run: |
           cd Provenance
