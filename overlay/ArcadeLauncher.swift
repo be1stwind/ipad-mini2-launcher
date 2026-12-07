@@ -166,7 +166,7 @@ enum ArcadeFit {
 
 // MARK: 패드 (MFi — iOS 12 는 MFi 패드만 GameController 로 잡힌다)
 
-enum PadButton { case a, b, x, y, lb, rb, menu, left, right, up, down, r3, zoomIn, zoomOut }
+enum PadButton { case a, b, x, y, lb, rb, menu, left, right, up, down, zoomIn, zoomOut, rotL, rotR }
 
 protocol ArcadePadTarget: AnyObject { func pad(_ b: PadButton) }
 
@@ -174,7 +174,7 @@ final class ArcadePad {
     static let shared = ArcadePad()
     weak var target: ArcadePadTarget?
     var onChange: (() -> Void)?
-    private var lastX: Float = 0, lastY: Float = 0, lastRY: Float = 0
+    private var lastX: Float = 0, lastY: Float = 0, lastRX: Float = 0, lastRY: Float = 0
     // 기본 = 리드조이 BLADE PLUS(스위치 배치: 오른쪽 A·아래 B·위 X·왼쪽 Y, 12/7 대표). 
     // iOS 는 위치로 읽는다(아래=buttonA, 오른쪽=buttonB, 왼쪽=buttonX, 위=buttonY) → 스위치 배치면 글자에 맞춰 바꿔 잇는다.
     var labels: [String: String] = ["a": "A", "b": "B", "x": "X", "y": "Y", "lb": "L", "rb": "R", "menu": "+"]
@@ -209,11 +209,8 @@ final class ArcadePad {
             g.leftShoulder.valueChangedHandler = press(.lb)
             g.rightShoulder.valueChangedHandler = press(.rb)
             g.dpad.valueChangedHandler = { [weak self] _, x, y in self?.stick(x, y) }
-            g.leftThumbstick.valueChangedHandler = { [weak self] _, x, y in self?.stick(x, y) }
-            g.rightThumbstick.valueChangedHandler = { [weak self] _, _, y in self?.rightStick(y) }
-            if #available(iOS 12.1, *) {
-                g.rightThumbstickButton?.valueChangedHandler = press(.r3)
-            }
+            // 노트20과 같게(대표 12/7): 왼쪽 스틱·L3/R3·L2/R2 는 쓰지 않는다. 오른쪽 스틱 위아래 = 확대·축소, 좌우 튕기기 = 90° 돌리기
+            g.rightThumbstick.valueChangedHandler = { [weak self] _, x, y in self?.rightStick(x, y) }
         } else if let g = c.gamepad {
             g.buttonA.valueChangedHandler = press(nintendo ? .b : .a)
             g.buttonB.valueChangedHandler = press(nintendo ? .a : .b)
@@ -251,11 +248,13 @@ final class ArcadePad {
         lastX = x; lastY = y
         if let f = fire { DispatchQueue.main.async { self.target?.pad(f) } }
     }
-    private func rightStick(_ y: Float) {
+    private func rightStick(_ x: Float, _ y: Float) {
         var fire: PadButton?
         if y > 0.5 && lastRY <= 0.5 { fire = .zoomIn }
         if y < -0.5 && lastRY >= -0.5 { fire = .zoomOut }
-        lastRY = y
+        if x > 0.6 && lastRX <= 0.6 { fire = .rotR }
+        if x < -0.6 && lastRX >= -0.6 { fire = .rotL }
+        lastRX = x; lastRY = y
         if let f = fire { DispatchQueue.main.async { self.target?.pad(f) } }
     }
 }
@@ -927,6 +926,12 @@ final class ArcadeZoomPage: UIScrollView, UIScrollViewDelegate {
         }
     }
     func zoomStep(_ up: Bool) { setZoomScale(max(1, min(4, zoomScale * (up ? 1.5 : 1 / 1.5))), animated: true) }
+    var zoomed: Bool { return zoomScale > 1.01 }
+    // 확대 중 십자 = 그림 이동
+    func pan(_ dx: CGFloat, _ dy: CGFloat) {
+        let maxX = max(0, contentSize.width - bounds.width), maxY = max(0, contentSize.height - bounds.height)
+        setContentOffset(CGPoint(x: min(maxX, max(0, contentOffset.x + dx)), y: min(maxY, max(0, contentOffset.y + dy))), animated: true)
+    }
 }
 
 final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, ArcadePadTarget {
@@ -1014,10 +1019,21 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
         card.layer.borderColor = UIColor(white: 1, alpha: 0.85).cgColor
         card.clipsToBounds = true
         view.addSubview(card)
-        pageLabel.frame = CGRect(x: 24, y: 12, width: card.bounds.width - 180, height: 28)
+        pageLabel.frame = CGRect(x: 24, y: 12, width: card.bounds.width - 260, height: 28)
         pageLabel.font = UIFont.boldSystemFont(ofSize: 18)
         pageLabel.textColor = ArcadeLayout.gold
         card.addSubview(pageLabel)
+        for (i, s) in ["－", "＋"].enumerated() {
+            let b = UIButton(type: .custom)
+            b.setTitle(s, for: .normal)
+            b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 24)
+            b.backgroundColor = UIColor(white: 1, alpha: 0.12)
+            b.layer.cornerRadius = 20
+            b.tag = i
+            b.frame = CGRect(x: card.bounds.width - 224 + CGFloat(i) * 52, y: 8, width: 44, height: 40)
+            b.addTarget(self, action: #selector(zoomTapped(_:)), for: .touchUpInside)
+            card.addSubview(b)
+        }
         for (i, s) in ["⟲", "⟳"].enumerated() {
             let b = UIButton(type: .custom)
             b.setTitle(s, for: .normal)
@@ -1063,10 +1079,10 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
         let p = ArcadePad.shared
         if p.connected {
             playButton.setTitle("\(p.name("a"))  시작", for: .normal)
-            hint.text = "◀▶ 넘겨 보기 · R3 돌리기 · 오른쪽 스틱 확대·축소 · \(p.name("a")) 시작 · \(p.name("b")) 돌아가기"
+            hint.text = "◀▶ 넘기기(확대 중엔 십자로 이동) · 오른쪽 스틱 ↕ 확대·축소 · ↔ 돌리기 · \(p.name("a")) 시작 · \(p.name("b")) 돌아가기"
         } else {
             playButton.setTitle("▶  시작", for: .normal)
-            hint.text = "옆으로 밀어 넘기기 · 두 손가락 확대·축소 · 두 번 톡 = 2배 · ⟲⟳ 돌리기 · 아래로 밀면 닫기"
+            hint.text = "옆으로 밀어 넘기기 · 두 손가락이나 －＋ 확대·축소 · 두 번 톡 = 2배 · ⟲⟳ 돌리기 · 아래로 밀면 닫기"
         }
     }
 
@@ -1088,6 +1104,7 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
     }
 
     @objc func rotateTapped(_ b: UIButton) { rotate(b.tag) }
+    @objc func zoomTapped(_ b: UIButton) { currentZoom?.zoomStep(b.tag == 1) }
 
     func rotate(_ step: Int) {
         guard zoomPages.indices.contains(pageIndex) else { return }
@@ -1096,11 +1113,16 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
         UserDefaults.standard.set(z.rotation, forKey: rotKey(pages[pageIndex].key))
     }
 
+    var currentZoom: ArcadeZoomPage? { return zoomPages.indices.contains(pageIndex) ? zoomPages[pageIndex] : nil }
+
     func pad(_ b: PadButton) {
         switch b {
-        case .left: go(-1)
-        case .right: go(1)
-        case .r3, .y: rotate(1)
+        case .left: if let z = currentZoom, z.zoomed { z.pan(-160, 0) } else { go(-1) }
+        case .right: if let z = currentZoom, z.zoomed { z.pan(160, 0) } else { go(1) }
+        case .up: if let z = currentZoom, z.zoomed { z.pan(0, -160) }
+        case .down: if let z = currentZoom, z.zoomed { z.pan(0, 160) }
+        case .rotL: rotate(-1)
+        case .rotR: rotate(1)
         case .zoomIn: if zoomPages.indices.contains(pageIndex) { zoomPages[pageIndex].zoomStep(true) }
         case .zoomOut: if zoomPages.indices.contains(pageIndex) { zoomPages[pageIndex].zoomStep(false) }
         case .a: playTapped()
