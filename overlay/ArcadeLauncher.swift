@@ -1816,6 +1816,34 @@ final class BLEPad {
     }
 }
 
+final class ArcadeKeyCatcher: UIView, UIKeyInput {
+    override var canBecomeFirstResponder: Bool { return true }
+    var hasText: Bool { return false }
+    func insertText(_ text: String) {
+        let codes = text.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " ")
+        HIDProbe.add("키보드 글자 「\(text)」 \(codes)")
+    }
+    func deleteBackward() { HIDProbe.add("키보드 지우기(⌫)") }
+    override var keyCommands: [UIKeyCommand]? {
+        let keys = [UIKeyCommand.inputEscape, UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow, "\t", "\r", " "]
+        var list: [UIKeyCommand] = []
+        for k in keys {
+            for m: UIKeyModifierFlags in [[], .command, .alternate, .control, .shift] {
+                list.append(UIKeyCommand(input: k, modifierFlags: m, action: #selector(key(_:))))
+            }
+        }
+        return list
+    }
+    @objc func key(_ c: UIKeyCommand) {
+        let names = [UIKeyCommand.inputEscape: "Esc", UIKeyCommand.inputUpArrow: "↑", UIKeyCommand.inputDownArrow: "↓", UIKeyCommand.inputLeftArrow: "←", UIKeyCommand.inputRightArrow: "→", "\t": "Tab", "\r": "Enter", " ": "Space"]
+        HIDProbe.add("키보드 키 \(names[c.input ?? ""] ?? (c.input ?? "?")) 조합 \(c.modifierFlags.rawValue)")
+    }
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        HIDProbe.add("누름(press) 종류 " + presses.map { String($0.type.rawValue) }.joined(separator: ","))
+        super.pressesBegan(presses, with: event)
+    }
+}
+
 final class ArcadeHIDTestViewController: UIViewController {
     let text = UITextView()
     let guide = UILabel()
@@ -1842,6 +1870,14 @@ final class ArcadeHIDTestViewController: UIViewController {
         }
         next()
         stepTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { _ in next() }
+    }
+    // 키보드로 오는 단추(G-touch 의 L·+·캡처·C 추정) 기록 — 12/8
+    let keyCatcher = ArcadeKeyCatcher(frame: .zero)
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        view.addSubview(keyCatcher)
+        keyCatcher.becomeFirstResponder()
+        HIDProbe.add("키보드 입력 받기 켬(첫 응답자 \(keyCatcher.isFirstResponder))")
     }
     override var prefersStatusBarHidden: Bool { return true }
 
