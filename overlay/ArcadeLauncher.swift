@@ -386,7 +386,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             entries = []
         } else {
             let games = RomDatabase.sharedInstance.realm.objects(PVGame.self).filter("systemIdentifier == %@", tabs[tabIndex].id)
-            entries = games.map { store.entry(for: $0) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            entries = games.map { self.store.entry(for: $0) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         }
         let empty = entries.isEmpty
         emptyLabel.isHidden = !empty
