@@ -83,6 +83,20 @@ jobs:
           perl -0 -i -pe 's/controllers\(\)\.forEach \{ controller in\n(\s*)var current_state/controllers().filter { !(\$0 is PViCadeController) }.forEach { controller in\n$1var current_state/' Provenance/Provenance/Controller/PVControllerManager.swift
           grep -n "PViCadeController) }.forEach" Provenance/Provenance/Controller/PVControllerManager.swift
           test $(grep -c "presentArcadeIfNeeded()" "$F") -ge 3
+      - name: 지난 빌드 중간 결과 되살리기(빌드 시간 줄이기)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/Library/Developer/Xcode/DerivedData
+            Provenance/build
+          key: dd-v1-${{ github.run_id }}
+          restore-keys: dd-v1-
+      - name: 파일 시각 고정(바뀐 파일만 다시 컴파일되게)
+        run: |
+          cd Provenance
+          find . -path ./build -prune -o -type f -print0 | xargs -0 touch -t 202001010000
+          touch "Provenance/Game Library/UI/Game Library/CollectionViewController/PVGameLibraryViewController.swift"
+          touch Provenance/Controller/PVControllerManager.swift
       - name: 패키지 맞추기 따로 돌려 오류 보기
         run: |
           cd Provenance
@@ -96,6 +110,14 @@ jobs:
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO SUPPORTS_MACCATALYST=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO IPHONEOS_DEPLOYMENT_TARGET=12.0 \
             WARNING_CFLAGS='$(inherited) -Wno-error=implicit-function-declaration -Wno-error=incompatible-function-pointer-types -Wno-error=int-conversion' \
             CONFIGURATION_BUILD_DIR="$PWD/build" 2>&1 | tee ../build.log
+      - name: 중간 결과 저장(다음 빌드용)
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/Library/Developer/Xcode/DerivedData
+            Provenance/build
+          key: dd-v1-${{ github.run_id }}
       - name: 확인·가짜 서명·ipa
         if: success()
         run: |
