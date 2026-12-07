@@ -1549,19 +1549,22 @@ final class BLEPad {
     var watchdog: Timer?
 
     init() {
-        var i = tableHex.startIndex
-        func byte(_ a: String.Index) -> UInt8 { return UInt8(tableHex[a..<tableHex.index(a, offsetBy: 2)], radix: 16) ?? 0 }
-        while tableHex.distance(from: i, to: tableHex.endIndex) >= 26 {
+        let hx = [UInt8](BLEPad.tableHex.utf8)
+        func nib(_ c: UInt8) -> UInt8 { return c >= 97 ? c - 87 : (c >= 65 ? c - 55 : c - 48) }
+        var i = 0
+        while i + 26 <= hx.count {
             var bytes: [UInt8] = []
-            var j = i
-            for _ in 0..<13 { bytes.append(byte(j)); j = tableHex.index(j, offsetBy: 2) }
+            for j in 0..<13 { bytes.append(nib(hx[i + j * 2]) << 4 | nib(hx[i + j * 2 + 1])) }
             table[BLEPad.key(bytes[0], bytes[1], bytes[2], bytes[3])] = Array(bytes[4...])
-            i = j
+            i += 26
         }
         learned = (UserDefaults.standard.dictionary(forKey: "arcade.blepad.learn") as? [String: String]) ?? [:]
         for (k, v) in learned {
             guard let kk = UInt32(k, radix: 16) else { continue }
-            let arr = stride(from: 0, to: v.count, by: 2).compactMap { UInt8(String(v[v.index(v.startIndex, offsetBy: $0)..<v.index(v.startIndex, offsetBy: $0 + 2)]), radix: 16) }
+            let vb = [UInt8](v.utf8)
+            var arr: [UInt8] = []
+            var q = 0
+            while q + 1 < vb.count { arr.append(nib(vb[q]) << 4 | nib(vb[q + 1])); q += 2 }
             if arr.count == 9 { table[kk] = arr }
         }
         watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
