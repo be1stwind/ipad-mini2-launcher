@@ -44,6 +44,8 @@ struct ArcadeEntry {
     let desc: String
     let images: [String: String]
     let sizes: [String: CGSize]
+    var members: [(label: String, game: PVGame)] = []   // 같은 게임 묶음(디스크 1~4·본편/EX). 비어 있으면 혼자
+    var groupKind: String = ""
 }
 
 struct ArcadeTab {
@@ -63,6 +65,7 @@ final class ArcadeStore {
     }
 
     var systems: [ArcadeSystem] = []
+    var groups: [(kind: String, items: [(key: String, label: String)])] = []
     private var metaByMD5: [String: [String: Any]] = [:]
     private var metaByRom: [String: [String: Any]] = [:]
 
@@ -76,6 +79,13 @@ final class ArcadeStore {
             }
             systems.append(ArcadeSystem(id: s["id"] as? String ?? "", name: s["name"] as? String ?? "",
                                         provenanceID: s["provenance_system"] as? String ?? "", images: imgs))
+        }
+        for gr in (obj["groups"] as? [[String: Any]]) ?? [] {
+            let items = ((gr["items"] as? [[String: Any]]) ?? []).compactMap { it -> (key: String, label: String)? in
+                guard let r = it["rom"] as? String else { return nil }
+                return (key: ArcadeStore.key(r), label: it["label"] as? String ?? "")
+            }
+            if items.count > 1 { groups.append((kind: gr["kind"] as? String ?? "", items: items)) }
         }
         for g in (obj["games"] as? [[String: Any]]) ?? [] {
             if let m = g["rom_md5"] as? String, !m.isEmpty { metaByMD5[m.uppercased()] = g }
@@ -107,6 +117,25 @@ final class ArcadeStore {
         let desc = (m?["desc"] as? String) ?? (g.gameDescription ?? "")
         return ArcadeEntry(game: g, title: title, line: parts.filter { !$0.isEmpty }.joined(separator: " · "),
                            desc: desc, images: imgs, sizes: sizes)
+    }
+
+    // 묶음의 첫 판 한 칸만 남기고 나머지는 그 칸의 members 로 넣는다
+    func collapse(_ list: [ArcadeEntry]) -> [ArcadeEntry] {
+        var out = list
+        for gr in groups {
+            var found: [(label: String, idx: Int)] = []
+            for it in gr.items {
+                if let i = out.firstIndex(where: { ArcadeStore.key($0.game.romPath) == it.key }) { found.append((label: it.label, idx: i)) }
+            }
+            guard found.count > 1 else { continue }
+            var head = out[found[0].idx]
+            head.members = found.map { (label: $0.label, game: out[$0.idx].game) }
+            head.groupKind = gr.kind
+            out[found[0].idx] = head
+            let drop = Set(found.dropFirst().map { $0.idx })
+            out = out.enumerated().filter { !drop.contains($0.offset) }.map { $0.element }
+        }
+        return out
     }
 
     func url(_ rel: String?) -> URL? {
@@ -588,7 +617,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             entries = []
         } else {
             let games = RomDatabase.sharedInstance.realm.objects(PVGame.self).filter("systemIdentifier == %@", tabs[tabIndex].id)
-            entries = games.map { self.store.entry(for: $0) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            entries = store.collapse(games.map { self.store.entry(for: $0) }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
             if favOnly { entries = entries.filter { ArcadeFavs.has($0.game) } }
         }
         let empty = entries.isEmpty
@@ -620,13 +649,19 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             playButton.setTitle("\(p.name("a"))  시작", for: .normal)
             favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("\(p.name("x"))  팩 구경", for: .normal)
-            hintLabel.text = "\(p.name("menu")) 메뉴 · ◀▶ 고르기 · \(p.name("x")) 팩 구경 · \(p.name("y")) 즐겨찾기 · \(p.name("b")) \(only) · \(p.name("lb"))/\(p.name("rb")) 기종"
+            hintLabel.text = "\(p.name("menu")) 메뉴 · ◀▶ 고르기\(groupHint(pad: true)) · \(p.name("x")) 팩 구경 · \(p.name("y")) 즐겨찾기 · \(p.name("b")) \(only) · \(p.name("lb"))/\(p.name("rb")) 기종"
         } else {
             playButton.setTitle("▶  시작", for: .normal)
             favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("ⓘ  팩 구경", for: .normal)
-            hintLabel.text = "밀어서 고르기 · 가운데 표지 누르면 시작 · ⓘ 팩 구경 · 큰 그림 옆으로 밀면 기종 · 즐겨찾기 길게 누르면 \(only)"
+            hintLabel.text = "밀어서 고르기 · 가운데 표지 누르면 시작\(groupHint(pad: false)) · ⓘ 팩 구경 · 큰 그림 옆으로 밀면 기종 · 즐겨찾기 길게 누르면 \(only)"
         }
+    }
+
+    func groupHint(pad: Bool) -> String {
+        guard entries.indices.contains(current), entries[current].members.count > 1 else { return "" }
+        let what = entries[current].groupKind == "disc" ? "디스크" : "판"
+        return pad ? " · ▲ \(what) 고르기" : " · 시작하면 \(what) 고르기"
     }
 
     func coverSize(_ e: ArcadeEntry) -> CGSize {
@@ -650,7 +685,12 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         guard current < entries.count else { heroView.image = nil; heroBlur.image = nil; return }
         let e = entries[current]
         titleLabel.text = e.title
-        lineLabel.text = e.line
+        if e.members.count > 1 {
+            let tag = e.groupKind == "disc" ? "디스크 \(e.members.count)장" : e.members.map { $0.label }.joined(separator: " / ")
+            lineLabel.text = e.line.isEmpty ? tag : "\(tag) · \(e.line)"
+        } else {
+            lineLabel.text = e.line
+        }
         descLabel.text = e.desc
         logoView.image = ArcadeStore.thumb(store.url(e.images["logo"]), maxPixel: 620)
         let sysBG: String? = tabs.indices.contains(tabIndex) ? tabs[tabIndex].sys?.images["bg"] : nil
@@ -709,8 +749,10 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     func pad(_ b: PadButton) {
+        if let c = chooser { c.pad(b); return }
         guard !launching else { return }
         switch b {
+        case .up: if entries.indices.contains(current), entries[current].members.count > 1 { openChooser() }
         case .left: select(current - 1)
         case .right: select(current + 1)
         case .a: play()
@@ -773,10 +815,38 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         updateHint()
     }
 
+    var chooser: ArcadeChooserView?
+
+    static func pickKey(_ e: ArcadeEntry) -> String { return "arcade.pick." + e.game.md5Hash.uppercased() }
+
     @objc func play() {
-        guard current < entries.count, let lib = library, !launching else { return }
-        launching = true
+        guard current < entries.count, !launching, chooser == nil else { return }
         let e = entries[current]
+        if e.members.count > 1 { openChooser(); return }
+        launch(e, game: e.game)
+    }
+
+    func openChooser() {
+        guard current < entries.count, chooser == nil, !launching else { return }
+        let e = entries[current]
+        let last = UserDefaults.standard.integer(forKey: ArcadeViewController.pickKey(e))
+        let what = e.groupKind == "disc" ? "디스크를 고르세요" : "어느 판으로 할까요"
+        let c = ArcadeChooserView(frame: view.bounds, title: "\(e.title)\n\(what)", labels: e.members.map { $0.label },
+                                  start: min(max(last, 0), e.members.count - 1), padNames: ArcadePad.shared.connected ? (ArcadePad.shared.name("a"), ArcadePad.shared.name("b")) : nil)
+        c.onPick = { [weak self] i in
+            guard let self = self else { return }
+            self.chooser = nil
+            guard let i = i else { return }
+            UserDefaults.standard.set(i, forKey: ArcadeViewController.pickKey(e))
+            self.launch(e, game: e.members[i].game)
+        }
+        chooser = c
+        view.addSubview(c)
+    }
+
+    func launch(_ e: ArcadeEntry, game: PVGame) {
+        guard let lib = library, !launching else { return }
+        launching = true
         let sys: ArcadeSystem? = tabs.indices.contains(tabIndex) ? tabs[tabIndex].sys : nil
         let cart = PackTone.apply(ArcadeStore.thumb(store.url(e.images["cart"] ?? sys?.images["cart"]), maxPixel: 700))
         let insert = ArcadeInsertView(frame: view.bounds,
@@ -791,7 +861,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             self.heroBlur.image = nil
             self.logoView.image = nil
             insert.removeFromSuperview()
-            let g = e.game
+            let g = game
             self.dismiss(animated: false) { lib.load(g, sender: lib.view, core: nil, saveState: nil) }
         }
     }
@@ -1178,6 +1248,97 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
     @objc func playTapped() {
         let h = home
         dismiss(animated: false) { h?.packClosed(); h?.play() }
+    }
+}
+
+// MARK: 묶음 고르기(디스크 1~4 · 본편/EX)
+
+final class ArcadeChooserView: UIView {
+    var onPick: ((Int?) -> Void)?
+    var buttons: [UIButton] = []
+    var focus: Int
+    weak var panel: UIView?
+
+    init(frame: CGRect, title: String, labels: [String], start: Int, padNames: (String, String)?) {
+        focus = start
+        super.init(frame: frame)
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backgroundColor = UIColor(white: 0, alpha: 0.72)
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(cancel(_:))))
+        let bw: CGFloat = 200, bh: CGFloat = 64, gap: CGFloat = 18
+        let total = CGFloat(labels.count) * bw + CGFloat(max(labels.count - 1, 0)) * gap
+        let panel = UIView(frame: CGRect(x: 0, y: 0, width: max(total + 80, 520), height: 260))
+        panel.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        panel.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        panel.backgroundColor = ArcadeLayout.ink
+        panel.layer.cornerRadius = 18
+        panel.layer.borderColor = UIColor(white: 1, alpha: 0.85).cgColor
+        panel.layer.borderWidth = 2
+        addSubview(panel)
+        self.panel = panel
+        let t = UILabel(frame: CGRect(x: 20, y: 18, width: panel.bounds.width - 40, height: 70))
+        t.text = title
+        t.numberOfLines = 2
+        t.textAlignment = .center
+        t.textColor = .white
+        t.font = UIFont.boldSystemFont(ofSize: 22)
+        t.adjustsFontSizeToFitWidth = true
+        t.minimumScaleFactor = 0.6
+        panel.addSubview(t)
+        var x = (panel.bounds.width - total) / 2
+        for (i, l) in labels.enumerated() {
+            let b = UIButton(type: .custom)
+            b.frame = CGRect(x: x, y: 104, width: bw, height: bh)
+            b.setTitle(l, for: .normal)
+            b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 24)
+            b.layer.cornerRadius = 14
+            b.tag = i
+            b.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
+            panel.addSubview(b)
+            buttons.append(b)
+            x += bw + gap
+        }
+        let hint = UILabel(frame: CGRect(x: 20, y: 196, width: panel.bounds.width - 40, height: 40))
+        hint.text = padNames.map { "◀▶ 고르기 · \($0.0) 시작 · \($0.1) 닫기" } ?? "누르면 시작 · 바깥을 누르면 닫기"
+        hint.textAlignment = .center
+        hint.textColor = UIColor(white: 0.75, alpha: 1)
+        hint.font = UIFont.systemFont(ofSize: 17)
+        panel.addSubview(hint)
+        paint()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func paint() {
+        for (i, b) in buttons.enumerated() {
+            let on = i == focus
+            b.backgroundColor = on ? ArcadeLayout.green : UIColor(white: 0.18, alpha: 1)
+            b.setTitleColor(on ? .black : .white, for: .normal)
+            b.layer.borderWidth = on ? 3 : 0
+            b.layer.borderColor = UIColor.white.cgColor
+        }
+    }
+
+    func pad(_ b: PadButton) {
+        switch b {
+        case .left: focus = (focus + buttons.count - 1) % buttons.count; paint()
+        case .right: focus = (focus + 1) % buttons.count; paint()
+        case .a: finish(focus)
+        case .b, .menu, .down: finish(nil)
+        default: break
+        }
+    }
+
+    @objc func tapped(_ b: UIButton) { finish(b.tag) }
+    @objc func cancel(_ g: UITapGestureRecognizer) {
+        if let p = panel, p.bounds.contains(g.location(in: p)) { return }   // 판 안을 누른 건 닫지 않음
+        finish(nil)
+    }
+
+    func finish(_ i: Int?) {
+        let cb = onPick
+        onPick = nil
+        removeFromSuperview()
+        cb?(i)
     }
 }
 
