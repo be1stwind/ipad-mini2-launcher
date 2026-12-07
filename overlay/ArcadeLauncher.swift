@@ -773,6 +773,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     func pad(_ b: PadButton) {
         if let c = chooser { c.pad(b); return }
+        if let iv = sceneInsert { if b == .b { iv.cancel() }; return }
         guard !launching else { return }
         switch b {
         case .up: if entries.indices.contains(current), entries[current].members.count > 1 { openChooser() }
@@ -853,6 +854,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     var chooser: ArcadeChooserView?
+    weak var sceneInsert: ArcadeSceneInsertView?
 
     static func pickKey(_ e: ArcadeEntry) -> String { return "arcade.pick." + e.game.md5Hash.uppercased() }
 
@@ -885,12 +887,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         guard let lib = library, !launching else { return }
         launching = true
         let sys: ArcadeSystem? = tabs.indices.contains(tabIndex) ? tabs[tabIndex].sys : nil
-        let cart = PackTone.apply(ArcadeStore.thumb(store.url(e.images["cart"] ?? sys?.images["cart"]), maxPixel: 700))
-        let insert = ArcadeInsertView(frame: view.bounds,
-                                      gear: ArcadeStore.thumb(store.url(sys?.images["gear"]), maxPixel: 1600),
-                                      cart: cart ?? coverImage(e))
-        view.addSubview(insert)
-        insert.run { [weak self] in
+        let start: (UIView) -> Void = { [weak self] insert in
             guard let self = self else { return }
             ArcadePad.shared.detach()     // 에뮬 조작과 겹치지 않게
             self.coverCache.removeAllObjects()
@@ -898,6 +895,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             self.heroBlur.image = nil
             self.logoView.image = nil
             insert.removeFromSuperview()
+            self.sceneInsert = nil
             let g = game
             HIDProbe.add("게임 시작 「\(g.title)」 \(g.systemIdentifier)")
             self.dismiss(animated: false) {
@@ -912,6 +910,34 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
                 }
             }
         }
+        // 노트20판 장면(방 그림 + 실제 팩 사진)이 있으면 그것으로, 없으면 옛 짧은 연출
+        if let sys = sys, let slot = ArcadeSlot.table[sys.id],
+           let scene = ArcadeStore.thumb(store.url(sys.images["scene"]), maxPixel: 1600) {
+            let img: (String) -> UIImage? = { k in ArcadeStore.thumb(self.store.url(e.images[k]), maxPixel: 900) }
+            let hero = img("hero")
+            let iv = ArcadeSceneInsertView(frame: view.bounds, slot: slot, scene: scene,
+                                           cart: ArcadeStore.thumb(store.url(e.images["cart"]), maxPixel: 600),
+                                           title: img("title") ?? img("shot"), logo: img("logo"),
+                                           box: hero ?? coverImage(e), boxIsHero: hero != nil, shot: img("shot") ?? img("title"),
+                                           name: e.title, meta: ([sys.name] + [e.line]).filter { !$0.isEmpty }.joined(separator: "  ·  "),
+                                           desc: e.desc, cancelLabel: ArcadePad.shared.connected ? "\(ArcadePad.shared.name("b")) 취소" : nil)
+            iv.onDone = { [weak iv] in if let iv = iv { start(iv) } }
+            iv.onCancel = { [weak self, weak iv] in
+                iv?.removeFromSuperview()
+                self?.sceneInsert = nil
+                self?.launching = false
+            }
+            sceneInsert = iv
+            view.addSubview(iv)
+            iv.run()
+            return
+        }
+        let cart = PackTone.apply(ArcadeStore.thumb(store.url(e.images["cart"] ?? sys?.images["cart"]), maxPixel: 700))
+        let insert = ArcadeInsertView(frame: view.bounds,
+                                      gear: ArcadeStore.thumb(store.url(sys?.images["gear"]), maxPixel: 1600),
+                                      cart: cart ?? coverImage(e))
+        view.addSubview(insert)
+        insert.run { start(insert) }
     }
 
     // MARK: 표지 줄
@@ -1011,6 +1037,468 @@ final class ArcadeInsertView: UIView {
         guard !finished else { return }
         finished = true
         done?()
+    }
+}
+
+// MARK: 팩 꽂기 — 노트20판과 같은 연출(12/8 대표 「노트 20판처럼 해줘」, 사양: 23_스마트폰모딩/아이패드미니2/98_AI저장소/2026-12/오락실_재료/노트20_팩꽂기)
+// 방 그림 속 바닥의 팩을 집어 들어 본체 홈에 꽂는다 → 딸깍 → 살짝 튐 → TV 가 위아래로 열리며 타이틀 → 게임 시작. 합계 3,260ms. B = 취소.
+
+struct ArcadeSlot {
+    let fitZoom: CGFloat, cartSat: CGFloat
+    let glass: [CGFloat]            // x0 y0 x1 y1 (장면 그림 비율)
+    let quad: [CGFloat]?            // 좌상 우상 우하 좌하
+    let slotCx: CGFloat, slotY: CGFloat, slotW: CGFloat, floorDx: CGFloat, floorDy: CGFloat, sinkFrac: CGFloat
+    let air: Bool, flip: Bool, cartTop: CGFloat, radF: CGFloat, screenAspect: CGFloat
+
+    // slot.json(노트20 gear/scene_<기종>.jpg 와 같은 그림, md5 확인 12/8) 값 그대로
+    static let table: [String: ArcadeSlot] = [
+        "sfc": ArcadeSlot(fitZoom: 1.27, cartSat: 0.24, glass: [0.4703, 0.278, 0.6043, 0.4524],
+                          quad: [0.4699, 0.2778, 0.6051, 0.2785, 0.6035, 0.4569, 0.4707, 0.4479],
+                          slotCx: 0.545, slotY: 0.74, slotW: 0.07, floorDx: -0.27, floorDy: 0.15, sinkFrac: 0.42,
+                          air: false, flip: false, cartTop: 1, radF: 0.012, screenAspect: 4.0 / 3.0),
+        "md": ArcadeSlot(fitZoom: 1.27, cartSat: 0.42, glass: [0.471, 0.302, 0.613, 0.493], quad: nil,
+                         slotCx: 0.637, slotY: 0.83, slotW: 0.052, floorDx: -0.155, floorDy: 0.127, sinkFrac: 0.5,
+                         air: false, flip: false, cartTop: 1, radF: 0.012, screenAspect: 10.0 / 7.0),
+        "gba": ArcadeSlot(fitZoom: 1.22, cartSat: 0.42, glass: [0.4675, 0.652, 0.6225, 0.827], quad: nil,
+                          slotCx: 0.544, slotY: 0.586, slotW: 0.14, floorDx: -0.17, floorDy: -0.352, sinkFrac: 0,
+                          air: true, flip: true, cartTop: 0.87, radF: 0.003, screenAspect: 0),
+        "sms": ArcadeSlot(fitZoom: 1.7, cartSat: 0.30, glass: [0.334, 0.513, 0.428, 0.643],
+                          quad: [0.334, 0.513, 0.428, 0.513, 0.428, 0.643, 0.334, 0.643],
+                          slotCx: 0.396, slotY: 0.852, slotW: 0.034, floorDx: 0.154, floorDy: 0.048, sinkFrac: 0.46,
+                          air: false, flip: false, cartTop: 1, radF: 0.012, screenAspect: 4.0 / 3.0),
+        "gbc": ArcadeSlot(fitZoom: 1.12, cartSat: 0.34, glass: [0.486, 0.367, 0.589, 0.533], quad: nil,
+                          slotCx: 0.538, slotY: 0.316, slotW: 0.11, floorDx: -0.13, floorDy: -0.2, sinkFrac: 0.12,
+                          air: true, flip: true, cartTop: 1, radF: 0.003, screenAspect: 10.0 / 9.0),
+    ]
+}
+
+enum ArcadeSfx {
+    static var player: AVAudioPlayer?
+    // 노트20 Sfx.click 과 같은 「딸깍」(22050Hz 모노 0.11초) — 파일 그대로 넣음
+    static let clickB64 = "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cAGGAZsBsAHDAdYB6AH4AQgCFwIlAjICPQJIAlICWgJhAmcCbAJwAnMCdAJ1AnQCcgJvAmsCZQJfAlcCTwJFAjoCLwIiAhUCBgL3AeYB1QHDAbEBnQGJAXQBXwFJATIBHAEEAewA1AC8AKMAigBxAFgAPwAlAAwA9P/b/8L/qf+R/3j/YP9J/zL/G/8F/+/+2v7G/rL+n/6N/nv+av5a/kv+Pf4v/iL+F/4M/gL++f3x/er95f3g/dz92f3X/db91v3Y/dr93f3h/eb97f30/fz9Bf4P/hn+Jf4x/j7+TP5b/mv+e/6L/p3+r/7B/tX+6P78/hD/Jf86/1D/Zf97/5H/p/++/9T/6v8AABYALABCAFcAbQCCAJcAqwDAANMA5wD5AAwBHQEuAT8BTwFeAW0BegGHAZQBnwGqAbQBvQHFAc0B0wHZAd0B4QHkAeYB6AHoAecB5gHjAeAB3AHXAdEBygHDAbsBsgGoAZ0BkgGGAXkBbAFeAVABQQExASEBEAH/AO4A3ADKALcApQCSAH8AawBYAEQAMQAdAAkA9//j/9D/vf+q/5f/hP9y/2D/T/89/y3/HP8M//3+7v7g/tL+xf65/q3+ov6X/o3+hP58/nT+bf5n/mL+Xf5a/lf+VP5T/lL+Uv5T/lX+WP5b/l/+ZP5p/m/+dv5+/ob+j/6Z/qP+rv65/sX+0v7f/uz++v4J/xj/J/82/0b/Vv9n/3f/iP+Z/6r/u//N/97/7/8AABEAIgAzAEQAVABlAHUAhQCVAKQAswDBANAA3QDrAPcABAEQARsBJgEwATkBQgFLAVIBWQFgAWUBagFvAXMBdQF4AXkBegF7AXoBeQF3AXQBcQFtAWkBZAFeAVcBUAFJAUEBOAEvASUBGgEQAQQB+QDtAOAA0wDGALgAqwCdAI4AgABxAGIAUwBEADUAJgAWAAcA+f/q/9v/zP+9/67/oP+S/4T/dv9p/1z/T/9D/zf/LP8h/xb/DP8C//n+8P7o/uD+2f7T/s3+yP7D/r/+u/64/rb+tP6z/rP+s/6z/rX+t/65/rz+wP7E/sn+z/7U/tv+4v7p/vH++v4D/wz/Fv8g/yr/Nf9A/0z/WP9k/3D/fP+J/5b/o/+w/77/y//Y/+b/8/8AAA0AGgAnADQAQQBOAFsAZwBzAH8AiwCWAKEArAC2AMAAygDTANsA5ADsAPMA+gAAAQYBDAERARUBGQEdAR8BIgEkASUBJgEmASUBJAEjASEBHwEcARgBFAEPAQsBBQH/APkA8gDrAOMA2wDTAMoAwQC4AK4ApACaAI8AhAB5AG4AYwBYAEwAQAA1ACkAHQARAAUA+//v/+P/2P/M/8H/tv+r/6D/lf+L/4H/d/9t/2T/W/9T/0r/Q/87/zT/Lf8n/yH/G/8W/xL/Dv8K/wf/BP8C/wD///7+/v3+/f7+/v/+Af8C/wX/CP8L/w//E/8Y/x3/Iv8o/y7/Nf87/0P/Sv9S/1r/Y/9r/3T/ff+H/5D/mv+k/67/uP/C/8z/1//h/+z/9v8AAAoAFAAeACkAMwA9AEYAUABZAGMAbAB0AH0AhQCNAJUAnACjAKoAsQC3AL0AwgDHAMwA0ADUANcA2gDdAN8A4QDiAOMA5ADkAOQA4wDiAOAA3gDcANkA1gDTAM8AywDGAMEAvAC2ALAAqgCjAJ0AlgCOAIcAfwB3AG8AZwBeAFUATQBEADsAMgApACAAFgANAA=="
+    static func click() {
+        guard let d = Data(base64Encoded: clickB64), let p = try? AVAudioPlayer(data: d) else { return }
+        player = p
+        p.play()
+    }
+}
+
+enum ArcadeQuad {
+    // w×h 판을 네 점(좌상·우상·우하·좌하)에 맞추는 원근 변환(앵커 0,0 기준)
+    static func transform(w: CGFloat, h: CGFloat, _ p: [CGPoint]) -> CATransform3D {
+        let x0 = p[0].x, y0 = p[0].y, x1 = p[1].x, y1 = p[1].y, x2 = p[2].x, y2 = p[2].y, x3 = p[3].x, y3 = p[3].y
+        let dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3
+        let dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3
+        var g: CGFloat = 0, hh: CGFloat = 0
+        let den = dx1 * dy2 - dx2 * dy1
+        if abs(den) > 1e-9 { g = (dx3 * dy2 - dx2 * dy3) / den; hh = (dx1 * dy3 - dx3 * dy1) / den }
+        let a = x1 - x0 + g * x1, b = x3 - x0 + hh * x3, c = x0
+        let d = y1 - y0 + g * y1, e = y3 - y0 + hh * y3, f = y0
+        var t = CATransform3DIdentity
+        t.m11 = a / w; t.m12 = d / w; t.m13 = 0; t.m14 = g / w
+        t.m21 = b / h; t.m22 = e / h; t.m23 = 0; t.m24 = hh / h
+        t.m31 = 0; t.m32 = 0; t.m33 = 1; t.m34 = 0
+        t.m41 = c; t.m42 = f; t.m43 = 0; t.m44 = 1
+        return t
+    }
+}
+
+enum ArcadeTint {
+    // 안드로이드 ColorMatrix 처럼 sRGB 값 그대로 계산(색 관리 끔)
+    static let context = CIContext(options: [CIContextOption.workingColorSpace: NSNull()])
+    static func apply(_ img: UIImage?, sat: CGFloat, mul: (CGFloat, CGFloat, CGFloat), add: (CGFloat, CGFloat, CGFloat)) -> UIImage? {
+        guard let img = img, let cg = img.cgImage else { return img }
+        var ci = CIImage(cgImage: cg)
+        if let f = CIFilter(name: "CIColorControls") {
+            f.setValue(ci, forKey: kCIInputImageKey)
+            f.setValue(sat, forKey: kCIInputSaturationKey)
+            if let o = f.outputImage { ci = o }
+        }
+        if let f = CIFilter(name: "CIColorMatrix") {
+            f.setValue(ci, forKey: kCIInputImageKey)
+            f.setValue(CIVector(x: mul.0, y: 0, z: 0, w: 0), forKey: "inputRVector")
+            f.setValue(CIVector(x: 0, y: mul.1, z: 0, w: 0), forKey: "inputGVector")
+            f.setValue(CIVector(x: 0, y: 0, z: mul.2, w: 0), forKey: "inputBVector")
+            f.setValue(CIVector(x: add.0 / 255, y: add.1 / 255, z: add.2 / 255, w: 0), forKey: "inputBiasVector")
+            if let o = f.outputImage { ci = o }
+        }
+        guard let out = context.createCGImage(ci, from: CIImage(cgImage: cg).extent) else { return img }
+        return UIImage(cgImage: out, scale: img.scale, orientation: .up)
+    }
+    static func draw(_ size: CGSize, _ body: (CGContext) -> Void) -> UIImage? {
+        UIGraphicsBeginImageContextWithOptions(size, false, 0)
+        defer { UIGraphicsEndImageContext() }
+        guard let c = UIGraphicsGetCurrentContext() else { return nil }
+        body(c)
+        return UIGraphicsGetImageFromCurrentImageContext()
+    }
+}
+
+final class ArcadeSceneInsertView: UIView {
+    static let DOWN: Double = 2.100, BOUNCE: Double = 0.220, SCREEN: Double = 0.420, HOLD: Double = 0.520
+    let slot: ArcadeSlot
+    var onDone: (() -> Void)?
+    var onCancel: (() -> Void)?
+    private var link: CADisplayLink?
+    private var t0: CFTimeInterval = 0
+    private var clicked = false, finished = false
+
+    private let sceneLayer = CALayer()
+    private let screenLayer = CALayer()
+    private let screenMask = CAShapeLayer()
+    private let shadowLayer = CALayer()
+    private let cartBox = CALayer()
+    private let thickLayer = CAShapeLayer()
+    private let cartLayer = CALayer()
+    private var cartFront: CGImage?, cartBack: CGImage?
+    private var cartSize = CGSize(width: 100, height: 59)
+
+    // 장면 자리(화면 점 단위)
+    private var scTx: CGFloat = 0, scTy: CGFloat = 0, scW: CGFloat = 0, scH: CGFloat = 0
+    private var glassRect = CGRect.zero
+
+    init(frame: CGRect, slot: ArcadeSlot, scene: UIImage, cart: UIImage?, title: UIImage?,
+         logo: UIImage?, box: UIImage?, boxIsHero: Bool, shot: UIImage?, name: String, meta: String, desc: String, cancelLabel: String?) {
+        self.slot = slot
+        super.init(frame: frame)
+        backgroundColor = UIColor(red: 8 / 255, green: 9 / 255, blue: 14 / 255, alpha: 1)
+        clipsToBounds = true
+        let W = frame.width, H = frame.height
+        let dp = min(H / 420, W / 900)
+
+        // 장면: 노트20처럼 높이 × fitZoom 으로 키우고 아래 맞춤. 4:3 에선 기기·팩 자리가 왼쪽 0.02W~0.56W 안에 들도록 가로 위치만 다시 정한다(README 3절)
+        let asp = scene.size.width / max(scene.size.height, 1)
+        let hw = slot.slotW * 0.6, gw = (slot.glass[2] - slot.glass[0]) * 0.2
+        let xs: [CGFloat] = [slot.glass[0] - gw, slot.glass[2] + gw, slot.slotCx - hw, slot.slotCx + hw,
+                             slot.slotCx + slot.floorDx - hw * 1.3, slot.slotCx + slot.floorDx + hw * 1.3]
+        // 기기·TV·바닥 팩이 0.02W~0.55W 안에 다 들게: 넓으면 덜 키운다(화면 높이는 늘 덮음)
+        var zoom = slot.fitZoom
+        let span = (xs.max()! - xs.min()!) * H * zoom * asp
+        if span > W * 0.53 { zoom = max(1, zoom * W * 0.53 / span) }
+        scH = H * zoom
+        scW = scH * asp
+        scTy = -(scH - H)
+        let lo = xs.min()! * scW, hi = xs.max()! * scW
+        var tx = W * 0.30 - (lo + hi) / 2
+        if tx + hi > W * 0.55 { tx = W * 0.55 - hi }
+        if tx + lo < W * 0.02 { tx = W * 0.02 - lo }
+        scTx = min(0, tx)
+        sceneLayer.contents = scene.cgImage
+        sceneLayer.contentsGravity = .resize
+        sceneLayer.frame = CGRect(x: scTx, y: scTy, width: scW, height: scH)
+        layer.addSublayer(sceneLayer)
+        if scTx + scW < W {                                     // 그림 오른쪽 끝은 검게 풀기
+            let er = scTx + scW, ef = max(0, er - 0.14 * W)
+            let g = CAGradientLayer()
+            g.startPoint = CGPoint(x: 0, y: 0.5); g.endPoint = CGPoint(x: 1, y: 0.5)
+            g.colors = [backgroundColor!.withAlphaComponent(0).cgColor, backgroundColor!.cgColor]
+            g.frame = CGRect(x: ef, y: 0, width: er - ef + 1, height: H)
+            layer.addSublayer(g)
+        }
+        let dim = CALayer()
+        dim.backgroundColor = UIColor(white: 0, alpha: 22 / 255).cgColor
+        dim.frame = bounds
+        layer.addSublayer(dim)
+        let gA = W * 0.44
+        let rg = CAGradientLayer()                              // 오른쪽 글자 자리만 어둡게(노트20 단계 그대로)
+        rg.startPoint = CGPoint(x: 0, y: 0.5); rg.endPoint = CGPoint(x: 1, y: 0.5)
+        rg.colors = [0, 45, 130, 195, 222].map { UIColor(white: 0, alpha: CGFloat($0) / 255).cgColor }
+        rg.locations = [0, 0.2, 0.42, 0.7, 1]
+        rg.frame = CGRect(x: gA, y: 0, width: W - gA, height: H)
+        layer.addSublayer(rg)
+
+        // TV 화면
+        glassRect = CGRect(x: scTx + slot.glass[0] * scW, y: scTy + slot.glass[1] * scH,
+                           width: (slot.glass[2] - slot.glass[0]) * scW, height: (slot.glass[3] - slot.glass[1]) * scH)
+        buildScreen(title: title)
+        layer.addSublayer(screenLayer)
+
+        // 그림자·팩
+        shadowLayer.contents = ArcadeTint.draw(CGSize(width: 64, height: 64)) { c in
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let cols = [UIColor(white: 0, alpha: 185 / 255).cgColor, UIColor(white: 0, alpha: 120 / 255).cgColor, UIColor(white: 0, alpha: 0).cgColor] as CFArray
+            if let gr = CGGradient(colorsSpace: cs, colors: cols, locations: [0, 0.55, 1]) {
+                c.drawRadialGradient(gr, startCenter: CGPoint(x: 32, y: 32), startRadius: 0, endCenter: CGPoint(x: 32, y: 32), endRadius: 32, options: [])
+            }
+        }?.cgImage
+        shadowLayer.opacity = 0
+        layer.addSublayer(shadowLayer)
+        cartBox.frame = bounds
+        layer.addSublayer(cartBox)
+        thickLayer.fillColor = UIColor(red: 46 / 255, green: 44 / 255, blue: 42 / 255, alpha: 1).cgColor
+        cartBox.addSublayer(thickLayer)
+        let gk: CGFloat = slot.cartSat < 0.3 ? 0.88 : 1
+        if let c = ArcadeTint.apply(cart, sat: slot.cartSat, mul: (0.78 * gk, 0.75 * gk, 0.66 * gk), add: (34 * gk, 30 * gk, 26 * gk)), let cg = c.cgImage {
+            cartFront = cg
+            cartSize = c.size
+        } else {                                                // 실제 팩 사진이 없으면 노트20처럼 회색 둥근 판
+            cartFront = ArcadeTint.draw(cartSize) { c in
+                c.setFillColor(UIColor(red: 70 / 255, green: 70 / 255, blue: 76 / 255, alpha: 1).cgColor)
+                c.addPath(UIBezierPath(roundedRect: CGRect(origin: .zero, size: self.cartSize), cornerRadius: 10).cgPath); c.fillPath()
+            }?.cgImage
+        }
+        if slot.flip {                                          // 팩 뒷면(회색 무지) — 노트20 cartBackBmp
+            let s = cartSize
+            cartBack = ArcadeTint.draw(s) { c in
+                c.setFillColor(UIColor(red: 98 / 255, green: 96 / 255, blue: 92 / 255, alpha: 1).cgColor)
+                c.addPath(UIBezierPath(roundedRect: CGRect(origin: .zero, size: s), cornerRadius: s.width * 0.05).cgPath); c.fillPath()
+                c.setFillColor(UIColor(red: 112 / 255, green: 110 / 255, blue: 105 / 255, alpha: 1).cgColor)
+                c.fill(CGRect(x: s.width * 0.04, y: 0, width: s.width * 0.92, height: s.height * 0.22))
+                c.setFillColor(UIColor(white: 1, alpha: 90 / 255).cgColor)
+                c.fill(CGRect(x: s.width * 0.06, y: s.height * 0.02, width: s.width * 0.88, height: s.height * 0.015))
+            }?.cgImage
+        }
+        cartLayer.contents = cartFront
+        cartLayer.anchorPoint = .zero
+        cartLayer.position = .zero
+        cartLayer.bounds = CGRect(origin: .zero, size: cartSize)
+        cartBox.addSublayer(cartLayer)
+
+        // 오른쪽 글자(로고·제목·정보·소개 4줄·큰 그림/게임 화면 두 칸)
+        let tx0 = W * 0.58, tw = W - tx0 - 30 * dp
+        var y = 40 * dp
+        if let l = logo {
+            let ls = min(tw / l.size.width, 78 * dp / l.size.height)
+            let iv = UIImageView(image: l)
+            iv.frame = CGRect(x: tx0, y: y, width: l.size.width * ls, height: l.size.height * ls)
+            addSubview(iv)
+            y += iv.frame.height + 10 * dp
+        }
+        func label(_ s: String, _ size: CGFloat, _ bold: Bool, _ color: UIColor, lines: Int) -> UILabel {
+            let lb = UILabel()
+            lb.text = s
+            lb.font = bold ? UIFont.boldSystemFont(ofSize: size) : UIFont.systemFont(ofSize: size)
+            lb.textColor = color
+            lb.numberOfLines = lines
+            lb.lineBreakMode = .byTruncatingTail
+            let fit = lb.sizeThatFits(CGSize(width: tw, height: .greatestFiniteMagnitude))
+            lb.frame = CGRect(x: tx0, y: y, width: tw, height: lines == 1 ? ceil(size * 1.25) : min(fit.height, ceil(size * 1.3 + 2 * dp) * CGFloat(lines)))
+            addSubview(lb)
+            return lb
+        }
+        _ = label(name, 24 * dp, true, .white, lines: 1); y += 32 * dp
+        _ = label(meta, 13.5 * dp, false, UIColor(red: 1, green: 205 / 255, blue: 150 / 255, alpha: 1), lines: 1); y += 24 * dp
+        if !desc.isEmpty {
+            let d = label(desc, 13 * dp, false, UIColor(red: 228 / 255, green: 232 / 255, blue: 244 / 255, alpha: 1), lines: 4)
+            y += d.frame.height + 12 * dp
+        }
+        let th = 84 * dp, gap = 12 * dp
+        var rx = tx0
+        let ty = max(y, H * 0.58)
+        if let b = box {
+            let bw = min(b.size.width * th / b.size.height, tw * 0.5)
+            let iv = UIImageView(image: b)
+            iv.frame = CGRect(x: rx, y: ty, width: bw, height: th)
+            iv.contentMode = boxIsHero ? .scaleAspectFill : .scaleToFill
+            iv.clipsToBounds = true
+            if boxIsHero { iv.layer.cornerRadius = 8 * dp }
+            addSubview(iv)
+            rx += bw + gap
+        }
+        if let s = shot, rx + 40 * dp < tx0 + tw {
+            let iv = UIImageView(image: s)
+            iv.frame = CGRect(x: rx, y: ty, width: min(th * 1.5, tx0 + tw - rx), height: th)
+            iv.contentMode = .scaleAspectFill
+            iv.clipsToBounds = true
+            iv.layer.cornerRadius = 8 * dp
+            addSubview(iv)
+        }
+        if let c = cancelLabel {
+            let lb = UILabel()
+            lb.text = c
+            lb.font = UIFont.systemFont(ofSize: 11 * dp)
+            lb.textColor = UIColor(red: 190 / 255, green: 196 / 255, blue: 215 / 255, alpha: 1)
+            lb.sizeToFit()
+            lb.frame.origin = CGPoint(x: 24 * dp, y: H - 10 * dp - lb.frame.height)
+            addSubview(lb)
+        }
+        let dt = UITapGestureRecognizer(target: self, action: #selector(cancel))
+        dt.numberOfTapsRequired = 2
+        addGestureRecognizer(dt)
+        update(0)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func buildScreen(title: UIImage?) {
+        let sw = glassRect.width, sh = glassRect.height
+        screenLayer.anchorPoint = .zero
+        screenLayer.position = .zero
+        screenLayer.bounds = CGRect(x: 0, y: 0, width: sw, height: sh)
+        let p0 = CGPoint(x: glassRect.minX, y: glassRect.minY), p1 = CGPoint(x: glassRect.maxX, y: glassRect.minY)
+        let p2 = CGPoint(x: glassRect.maxX, y: glassRect.maxY), p3 = CGPoint(x: glassRect.minX, y: glassRect.maxY)
+        var pts = [p0, p1, p2, p3]
+        if let q = slot.quad {                                  // TV 가 비스듬한 그림: 유리 네 모서리에 원근 맞춤
+            pts = (0..<4).map { CGPoint(x: scTx + q[$0 * 2] * scW, y: scTy + q[$0 * 2 + 1] * scH) }
+        }
+        screenLayer.transform = ArcadeQuad.transform(w: sw, h: sh, pts)
+        screenLayer.backgroundColor = UIColor.black.cgColor
+        if let t = ArcadeTint.apply(title, sat: 0.68, mul: (0.80, 0.84, 0.78), add: (5, 8, 4)), let cg = t.cgImage {
+            let asp = slot.screenAspect > 0 ? slot.screenAspect : t.size.width / max(t.size.height, 1)
+            var fw = sw, fh = sw / asp
+            if fh > sh { fh = sh; fw = sh * asp }
+            let r = CGRect(x: (sw - fw) / 2, y: (sh - fh) / 2, width: fw, height: fh)
+            let bl = max(1, sw * 0.0045)
+            for (i, off) in [CGPoint.zero, CGPoint(x: bl, y: 0), CGPoint(x: -bl, y: bl * 0.5)].enumerated() {
+                let l = CALayer()                               // 형광체 번짐: 살짝 비껴 두 번 더
+                l.contents = cg
+                l.contentsGravity = .resize
+                l.frame = r.offsetBy(dx: off.x, dy: off.y)
+                l.opacity = i == 0 ? 1 : Float(70.0 / 255.0)
+                screenLayer.addSublayer(l)
+            }
+        } else {
+            screenLayer.backgroundColor = UIColor(red: 30 / 255, green: 60 / 255, blue: 40 / 255, alpha: 1).cgColor
+        }
+        let over = CALayer()                                    // 주사선·안개·가장자리 어둡게·유리 반사
+        over.frame = screenLayer.bounds
+        over.contents = ArcadeTint.draw(CGSize(width: sw, height: sh)) { c in
+            let step = max(2, sh / 120)
+            c.setFillColor(UIColor(white: 0, alpha: 58 / 255).cgColor)
+            var yy: CGFloat = 0
+            while yy < sh { c.fill(CGRect(x: 0, y: yy, width: sw, height: step * 0.45)); yy += step }
+            c.setFillColor(UIColor(red: 18 / 255, green: 34 / 255, blue: 30 / 255, alpha: 26 / 255).cgColor)
+            c.fill(CGRect(x: 0, y: 0, width: sw, height: sh))
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let vc = [UIColor(white: 0, alpha: 0).cgColor, UIColor(white: 0, alpha: 0).cgColor, UIColor(white: 0, alpha: 150 / 255).cgColor] as CFArray
+            if let g = CGGradient(colorsSpace: cs, colors: vc, locations: [0, 0.5, 1]) {
+                c.saveGState(); c.clip(to: CGRect(x: 0, y: 0, width: sw, height: sh))
+                c.drawRadialGradient(g, startCenter: CGPoint(x: sw / 2, y: sh / 2), startRadius: 0,
+                                     endCenter: CGPoint(x: sw / 2, y: sh / 2), endRadius: max(sw, sh) * 0.78, options: [.drawsAfterEndLocation])
+                c.restoreGState()
+            }
+            let rc = [UIColor(white: 1, alpha: 46 / 255).cgColor, UIColor(white: 1, alpha: 0).cgColor] as CFArray
+            if let g = CGGradient(colorsSpace: cs, colors: rc, locations: [0, 1]) {
+                c.saveGState(); c.clip(to: CGRect(x: 0, y: 0, width: sw, height: sh))
+                c.drawLinearGradient(g, start: .zero, end: CGPoint(x: sw * 0.7, y: sh * 0.55), options: [.drawsAfterEndLocation])
+                c.restoreGState()
+            }
+        }?.cgImage
+        screenLayer.addSublayer(over)
+        screenMask.frame = screenLayer.bounds
+        screenLayer.mask = screenMask
+        screenLayer.isHidden = true
+    }
+
+    static func ease(_ t: CGFloat) -> CGFloat { let x = max(0, min(1, t)); return x * x * (3 - 2 * x) }
+
+    func run() {
+        t0 = CACurrentMediaTime()
+        link = CADisplayLink(target: self, selector: #selector(tick))
+        link?.add(to: .main, forMode: .common)
+    }
+
+    @objc private func tick() {
+        let el = CACurrentMediaTime() - t0
+        update(el)
+        if el >= ArcadeSceneInsertView.DOWN && !clicked {
+            clicked = true
+            ArcadeSfx.click()                                   // 아이패드 미니 2 는 진동 장치가 없어 소리만
+        }
+        if el >= ArcadeSceneInsertView.DOWN + ArcadeSceneInsertView.BOUNCE + ArcadeSceneInsertView.SCREEN + ArcadeSceneInsertView.HOLD {
+            finish(cancelled: false)
+        }
+    }
+
+    @objc func cancel() { finish(cancelled: true) }
+
+    private func finish(cancelled: Bool) {
+        guard !finished else { return }
+        finished = true
+        link?.invalidate(); link = nil
+        if cancelled { onCancel?() } else { onDone?() }
+    }
+
+    private func update(_ el: Double) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let ease = ArcadeSceneInsertView.ease
+        let DOWN = ArcadeSceneInsertView.DOWN, BOUNCE = ArcadeSceneInsertView.BOUNCE
+        let dp = min(bounds.height / 420, bounds.width / 900)
+        let slotY = scTy + slot.slotY * scH
+        let cartW = slot.slotW * scW * 0.92
+        let cartH = cartSize.height * cartW / max(cartSize.width, 1)
+        let finalTop = slotY - cartH * slot.sinkFrac
+        let gx = scTx + slot.slotCx * scW
+        var top: CGFloat = finalTop, cartCx = gx, cartScY: CGFloat = 1, sway: CGFloat = 0
+        var shadowA: CGFloat = 0, shX: CGFloat = 0, shY: CGFloat = 0
+        var free = false
+        if el < DOWN {
+            let t = CGFloat(el / DOWN)
+            let flat: CGFloat = slot.air ? 1 : 0.38
+            let fx = scTx + (slot.slotCx + slot.floorDx) * scW, fy = scTy + (slot.slotY + slot.floorDy) * scH
+            let hoverTop = finalTop - cartH * 0.9
+            if t < 0.10 {
+                free = true; cartCx = fx; cartScY = flat; top = fy - cartH * flat / 2
+                shadowA = slot.air ? 0 : 1; shX = fx; shY = fy + cartH * flat * 0.5
+            } else if t < 0.62 {
+                // 바닥에서 먼저 들어 올리고 → 기울인 채 홈 쪽으로 옮기며(손에 든 듯 흔들림) → 세워서 홈 위에 맞춘다
+                let s = (t - 0.10) / 0.52
+                let sl = ease(min(1, s / 0.30)), sm = ease(max(0, (s - 0.14) / 0.86)), se = ease(s)
+                free = true; cartCx = fx + (gx - fx) * sm; cartScY = flat + (1 - flat) * se
+                sway = 0.16 * sin(.pi * 2 * sm) * (1 - sm * 0.6)
+                let cyy = fy + ((hoverTop + cartH / 2) - fy) * sm - sin(.pi * sm) * cartH * 0.45 - cartH * 0.55 * sl * (1 - sm)
+                top = cyy - cartH * cartScY / 2
+                shadowA = slot.air ? 0 : max(0, 1 - s * 1.7); shX = fx; shY = fy + cartH * flat * 0.5
+            } else {
+                let s = (t - 0.62) / 0.38
+                top = hoverTop + (finalTop + 10 * dp - hoverTop) * ease(s)
+            }
+        } else if el < DOWN + BOUNCE {
+            let t = CGFloat((el - DOWN) / BOUNCE)
+            top = finalTop + 10 * dp - 10 * dp * sin(min(1, t) * .pi / 2)
+        }
+        // 화면 켜짐: 가운데에서 위아래로 열림
+        let sOn = ease(CGFloat((el - DOWN - BOUNCE) / ArcadeSceneInsertView.SCREEN))
+        screenLayer.isHidden = sOn <= 0
+        if sOn > 0 {
+            let sw = glassRect.width, sh = glassRect.height
+            let hh = max(2, sh * sOn)
+            let rad = slot.radF * scW
+            screenMask.path = UIBezierPath(roundedRect: CGRect(x: 0, y: (sh - hh) / 2, width: sw, height: hh), cornerRadius: min(rad, hh / 2)).cgPath
+        }
+        // 그림자
+        shadowLayer.opacity = Float(shadowA)
+        if shadowA > 0 {
+            let r = cartW * 0.85
+            shadowLayer.frame = CGRect(x: shX + cartW * 0.07 - r, y: shY + cartH * 0.06 - r * 0.34, width: r * 2, height: r * 0.68)
+        }
+        // GBA·GBC 는 내려오는 동안 한 번 돌려 뒷면이 보이게 꽂는다
+        var fsx: CGFloat = 1
+        if slot.flip, cartBack != nil {
+            let fl = max(0, min(1, (min(1, CGFloat(el / DOWN)) - 0.52) / 0.16))
+            fsx = cos(.pi * fl)
+        }
+        cartLayer.contents = fsx >= 0 ? cartFront : (cartBack ?? cartFront)
+        let ax = max(0.05, abs(fsx))
+        let crTop = top, crH = cartH * cartScY
+        var q: [CGPoint]
+        var thick: CGFloat = 0
+        if free {
+            let s = max(0, min(1, (cartScY - 0.38) / 0.62))
+            let cyc = crTop + crH / 2
+            let topW = cartW * (0.70 + (slot.cartTop - 0.70) * s), rot = -0.30 * (1 - s) + sway
+            let raw = [CGPoint(x: -topW * ax / 2, y: -crH / 2), CGPoint(x: topW * ax / 2, y: -crH / 2),
+                       CGPoint(x: cartW * ax / 2, y: crH / 2), CGPoint(x: -cartW * ax / 2, y: crH / 2)]
+            let c0 = cos(rot), s0 = sin(rot)
+            q = raw.map { CGPoint(x: cartCx + $0.x * c0 - $0.y * s0, y: cyc + $0.x * s0 + $0.y * c0) }
+            thick = cartW * 0.11 * (1 - s)
+        } else {
+            let inset = cartW * ax * (1 - slot.cartTop) / 2
+            let l = cartCx - cartW * ax / 2, r = cartCx + cartW * ax / 2
+            q = [CGPoint(x: l + inset, y: crTop), CGPoint(x: r - inset, y: crTop), CGPoint(x: r, y: crTop + crH), CGPoint(x: l, y: crTop + crH)]
+        }
+        cartLayer.transform = ArcadeQuad.transform(w: cartSize.width, h: cartSize.height, q)
+        if thick > 0.5 {
+            let p = UIBezierPath()
+            p.move(to: q[3]); p.addLine(to: q[2]); p.addLine(to: CGPoint(x: q[2].x, y: q[2].y + thick)); p.addLine(to: CGPoint(x: q[3].x, y: q[3].y + thick)); p.close()
+            thickLayer.path = p.cgPath
+        } else {
+            thickLayer.path = nil
+        }
+        // 홈 앞 턱(slotY) 아래는 그리지 않아 턱이 팩을 가려 준다(집어 옮기는 동안은 자르지 않음)
+        cartBox.frame = CGRect(x: 0, y: 0, width: bounds.width, height: free ? bounds.height : max(0, slotY))
+        cartBox.masksToBounds = !free
     }
 }
 

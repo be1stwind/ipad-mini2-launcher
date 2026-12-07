@@ -74,7 +74,7 @@ jobs:
         run: |
           F="Provenance/Provenance/Game Library/UI/Game Library/CollectionViewController/PVGameLibraryViewController.swift"
           cat launcher/overlay/ArcadeLauncher.swift >> "$F"
-          perl -i -pe 's/^import UIKit$/import UIKit\nimport ImageIO\nimport CoreImage\nimport CoreBluetooth/' "$F"
+          perl -i -pe 's/^import UIKit$/import UIKit\nimport ImageIO\nimport CoreImage\nimport CoreBluetooth\nimport AVFoundation/' "$F"
           perl -i -pe 's/^(\s*)isInitialAppearance = true$/$1isInitialAppearance = true\n$1addArcadeButton()/' "$F"
           perl -i -pe 's{^(\s*)// Warn non core dev users if they.re running in debug mode}{$1presentArcadeIfNeeded()\n$1// Warn non core dev users if they\x27re running in debug mode}' "$F"
           perl -0 -i -pe 's/(func databaseMigrationFinished\(_: Notification\) \{\n\s*MBProgressHUD\.hide\(for: view!, animated: true\))/$1\n        presentArcadeIfNeeded()/' "$F"
