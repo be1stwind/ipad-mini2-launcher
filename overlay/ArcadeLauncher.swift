@@ -380,6 +380,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     let favButton = UIButton(type: .custom)
     var favOnly = false
     let shelfBack = UIView()
+    let shelfShade = CAGradientLayer()
+    let heroMask = CAGradientLayer()
     let hintLabel = UILabel()
     let emptyLabel = UILabel()
     let menuButton = UIButton(type: .custom)
@@ -460,7 +462,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         packButton.layer.borderWidth = 2
         packButton.layer.borderColor = UIColor(white: 1, alpha: 0.8).cgColor
         packButton.addTarget(self, action: #selector(openPack), for: .touchUpInside)
-        view.addSubview(packButton)
+        // 팩 구경 단추는 두지 않는다(12/8 대표) — 아래 표지를 길게 누르면 팩 구경
         favButton.titleLabel?.font = UIFont.boldSystemFont(ofSize: 22)
         favButton.setTitleColor(.white, for: .normal)
         favButton.backgroundColor = UIColor(white: 0, alpha: 0.35)
@@ -469,8 +471,15 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         favButton.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(favLongPress(_:))))
         view.addSubview(favButton)
 
-        shelfBack.backgroundColor = ArcadeLayout.ink
-        view.addSubview(shelfBack)
+        shelfBack.backgroundColor = .clear
+        shelfShade.colors = [ArcadeLayout.ink.withAlphaComponent(0).cgColor, ArcadeLayout.ink.withAlphaComponent(0.85).cgColor, ArcadeLayout.ink.cgColor]
+        shelfShade.locations = [0, 0.45, 1]
+        shelfBack.layer.addSublayer(shelfShade)
+        heroMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        heroMask.locations = [0, 0.8, 1]
+        heroView.layer.mask = heroMask
+        shelfBack.isUserInteractionEnabled = false
+        view.insertSubview(shelfBack, aboveSubview: heroView)   // 단추·글자 아래, 큰 그림 위
         shelf = UICollectionView(frame: .zero, collectionViewLayout: ArcadeShelfLayout())
         shelf.backgroundColor = .clear
         shelf.showsHorizontalScrollIndicator = false
@@ -479,6 +488,9 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         shelf.dataSource = self
         shelf.delegate = self
         view.addSubview(shelf)
+        let packPress = UILongPressGestureRecognizer(target: self, action: #selector(shelfLongPress(_:)))
+        packPress.minimumPressDuration = 0.45
+        shelf.addGestureRecognizer(packPress)
         hintLabel.font = UIFont.systemFont(ofSize: 14)
         hintLabel.textColor = UIColor(white: 0.8, alpha: 1)
         view.addSubview(hintLabel)
@@ -537,7 +549,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         super.viewDidLayoutSubviews()
         let w = view.bounds.width, h = view.bounds.height
         let box = heroBox
-        heroBlur.frame = box
+        heroBlur.frame = box.insetBy(dx: 0, dy: 0).offsetBy(dx: 0, dy: 0)
         view.viewWithTag(77)?.frame = box
         layoutHero()
         CATransaction.begin()
@@ -559,7 +571,12 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         playButton.frame = CGRect(x: L, y: baseY + 142, width: 190, height: 50)
         favButton.frame = CGRect(x: L + 206, y: baseY + 142, width: 200, height: 50)
         packButton.frame = CGRect(x: L + 422, y: baseY + 142, width: 170, height: 50)
-        shelfBack.frame = CGRect(x: 0, y: box.maxY, width: w, height: h - box.maxY)
+        let fade: CGFloat = 70   // 큰 그림과 표지 줄 사이를 70pt 그라데이션으로 잇는다
+        shelfBack.frame = CGRect(x: 0, y: box.maxY - fade, width: w, height: h - box.maxY + fade)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        shelfShade.frame = shelfBack.bounds
+        shelfShade.locations = [0, NSNumber(value: Double(fade / shelfBack.bounds.height) * 1.6), 1]
+        CATransaction.commit()
         shelf.frame = CGRect(x: 0, y: box.maxY + 4, width: w, height: ArcadeLayout.shelfHeight - ArcadeLayout.hintHeight - 4)
         shelf.contentInset = UIEdgeInsets(top: 0, left: w / 2 - ArcadeLayout.coverMinW / 2, bottom: 0, right: w / 2 - ArcadeLayout.coverMinW / 2)
         hintLabel.frame = CGRect(x: 20, y: h - ArcadeLayout.hintHeight, width: w - 40, height: ArcadeLayout.hintHeight - 4)
@@ -573,6 +590,9 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         let wide = CGRect(x: 0, y: box.maxY - box.width * heroSize.height / heroSize.width,
                           width: box.width, height: box.width * heroSize.height / heroSize.width)
         heroView.frame = wide.height <= box.height ? wide : ArcadeFit.rect(heroSize, in: box)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        heroMask.frame = heroView.bounds
+        CATransaction.commit()
     }
 
     // MARK: 데이터
@@ -652,12 +672,12 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             playButton.setTitle("\(p.name("a"))  시작", for: .normal)
             favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("\(p.name("x"))  팩 구경", for: .normal)
-            hintLabel.text = "\(p.name("menu")) 메뉴 · ◀▶ 고르기\(groupHint(pad: true)) · \(p.name("x")) 팩 구경 · \(p.name("y")) 즐겨찾기 · \(p.name("b")) \(only) · \(p.name("lb"))/\(p.name("rb")) 기종"
+            hintLabel.text = "\(p.name("menu")) 메뉴 · ◀▶ 고르기\(groupHint(pad: true)) · \(p.name("y")) 즐겨찾기 · \(p.name("b")) \(only) · \(p.name("lb"))/\(p.name("rb")) 기종"
         } else {
             playButton.setTitle("▶  시작", for: .normal)
             favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("ⓘ  팩 구경", for: .normal)
-            hintLabel.text = "밀어서 고르기 · 가운데 표지 누르면 시작\(groupHint(pad: false)) · ⓘ 팩 구경 · 큰 그림 옆으로 밀면 기종 · 즐겨찾기 길게 누르면 \(only)"
+            hintLabel.text = "밀어서 고르기 · 가운데 표지 누르면 시작\(groupHint(pad: false)) · 큰 그림 옆으로 밀면 기종 · 즐겨찾기 길게 누르면 \(only)"
         }
     }
 
@@ -781,6 +801,12 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         current = 0
         loadEntries()
     }
+    @objc func shelfLongPress(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began, let ip = shelf.indexPathForItem(at: g.location(in: shelf)) else { return }
+        if ip.item != current { select(ip.item) }
+        openPack()
+    }
+
     @objc func favLongPress(_ g: UILongPressGestureRecognizer) { if g.state == .began { toggleFavOnly() } }
 
     @objc func swipeSystem(_ g: UISwipeGestureRecognizer) {
@@ -1637,7 +1663,15 @@ final class BLEPad {
         if b9 & 0x08 != 0 { now.insert("+") }
         // 스틱·아날로그 트리거는 아직 못 풂(12/8) → 쓰지 않는다
         // 십자키(10번 바이트): 칸마다 c = k + (p XOR m). 가만히 값과의 차 d 와 부호표 m 으로 p 를 구한다. 1 위 2 위오른 3 오른 4 아래오른 5 아래 6 아래왼 7 왼 8 위왼
-        let d = Int(b[10] &- ref[8])
+        // 10번 바이트 = 십자(아래 4비트) | L4 0x40 | R4 0x80. 차를 64 단위(뒤 단추)와 나머지(십자)로 나눈다
+        var di = Int(b[10] &- ref[8]); if di > 127 { di -= 256 }
+        let hd = Int((Double(di) / 64).rounded()) * 64
+        let d = di - hd
+        switch (hd + 256) & 0xFF {
+        case 64, 192: now.insert("L4")
+        case 128: now.insert("R4")
+        default: break
+        }
         var hat = 0
         if d != 0 {
             func decode(_ m: Int) -> Int { return ((d + m) & 0xFF) ^ m }
