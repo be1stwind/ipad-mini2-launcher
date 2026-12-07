@@ -423,6 +423,9 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         menuButton.setTitle("☰", for: .normal)
         menuButton.titleLabel?.font = UIFont.systemFont(ofSize: 22)
         menuButton.addTarget(self, action: #selector(openOriginal), for: .touchUpInside)
+        let hidPress = UILongPressGestureRecognizer(target: self, action: #selector(openHIDTest(_:)))
+        hidPress.minimumPressDuration = 1.5
+        menuButton.addGestureRecognizer(hidPress)
         view.addSubview(menuButton)
 
         logoView.contentMode = .scaleAspectFit
@@ -791,6 +794,14 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         current = 0
         buildTabBar()
         loadEntries()
+    }
+
+    // ☰ 를 1.5초 누르면: 블루투스·입력 기기 시험 화면(패드 신호를 앱이 직접 읽을 수 있는지)
+    @objc func openHIDTest(_ g: UILongPressGestureRecognizer) {
+        guard g.state == .began, presentedViewController == nil else { return }
+        let vc = ArcadeHIDTestViewController()
+        vc.modalPresentationStyle = .fullScreen
+        present(vc, animated: true, completion: nil)
     }
 
     @objc func openOriginal() {
@@ -1248,6 +1259,191 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
     @objc func playTapped() {
         let h = home
         dismiss(animated: false) { h?.packClosed(); h?.play() }
+    }
+}
+
+
+// MARK: 입력 기기 시험(비공개 IOKit·BluetoothManager 를 dlsym 으로) — 결과는 Documents/hid_log.txt
+
+enum HIDProbe {
+    static var log: [String] = []
+    static var seen = Set<String>()
+    static weak var view: UITextView?
+    static var handle: UnsafeMutableRawPointer?
+    static var manager: UnsafeMutableRawPointer?
+    static var btManager: NSObject?
+    static var lastWrite = Date.distantPast
+
+    static var file: URL { return PVEmulatorConfiguration.documentsPath.appendingPathComponent("hid_log.txt") }
+
+    static func add(_ line: String, dedupe: Bool = false) {
+        if dedupe { if seen.contains(line) { return }; seen.insert(line) }
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"
+        let l = "\(f.string(from: Date())) \(line)"
+        DispatchQueue.main.async {
+            log.append(l)
+            if log.count > 3000 { log.removeFirst(500) }
+            view?.text = log.suffix(400).joined(separator: "\n")
+            if let v = view { v.scrollRangeToVisible(NSRange(location: max(v.text.utf16.count - 1, 0), length: 1)) }
+            if Date().timeIntervalSince(lastWrite) > 1 { save() }
+        }
+    }
+    static func save() {
+        lastWrite = Date()
+        try? log.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+    }
+
+    static func sym<T>(_ name: String, _ t: T.Type) -> T? {
+        guard let h = handle, let p = dlsym(h, name) else { add("없음: \(name)"); return nil }
+        return unsafeBitCast(p, to: t)
+    }
+
+    static func prop(_ dev: UnsafeMutableRawPointer, _ key: String) -> String {
+        typealias F = @convention(c) (UnsafeMutableRawPointer, CFString) -> UnsafeMutableRawPointer?
+        guard let f = sym("IOHIDDeviceGetProperty", F.self), let r = f(dev, key as CFString) else { return "-" }
+        return "\(Unmanaged<AnyObject>.fromOpaque(r).takeUnretainedValue())"
+    }
+
+    static func describe(_ dev: UnsafeMutableRawPointer) -> String {
+        return "기기 「\(prop(dev, "Product"))」 제조 \(prop(dev, "Manufacturer")) 통로 \(prop(dev, "Transport")) VID \(prop(dev, "VendorID")) PID \(prop(dev, "ProductID")) 쓰임 \(prop(dev, "PrimaryUsagePage"))/\(prop(dev, "PrimaryUsage"))"
+    }
+
+    static func startHID() {
+        handle = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW)
+        if handle == nil { handle = dlopen("/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", RTLD_NOW) }
+        guard handle != nil else { add("IOKit 열기 실패: \(dlerror().map { String(cString: $0) } ?? "?")"); return }
+        add("IOKit 열림")
+        typealias Create = @convention(c) (CFAllocator?, UInt32) -> UnsafeMutableRawPointer?
+        typealias SetMatch = @convention(c) (UnsafeMutableRawPointer, CFDictionary?) -> Void
+        typealias DevCB = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafeMutableRawPointer?, UnsafeMutableRawPointer) -> Void
+        typealias RegDev = @convention(c) (UnsafeMutableRawPointer, DevCB?, UnsafeMutableRawPointer?) -> Void
+        typealias ValCB = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafeMutableRawPointer?, UnsafeMutableRawPointer) -> Void
+        typealias RegVal = @convention(c) (UnsafeMutableRawPointer, ValCB?, UnsafeMutableRawPointer?) -> Void
+        typealias RepCB = @convention(c) (UnsafeMutableRawPointer?, Int32, UnsafeMutableRawPointer?, UInt32, UInt32, UnsafeMutablePointer<UInt8>, Int) -> Void
+        typealias RegRep = @convention(c) (UnsafeMutableRawPointer, RepCB?, UnsafeMutableRawPointer?) -> Void
+        typealias Sched = @convention(c) (UnsafeMutableRawPointer, CFRunLoop, CFString) -> Void
+        typealias Open = @convention(c) (UnsafeMutableRawPointer, UInt32) -> Int32
+        typealias Copy = @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer?
+        guard let create = sym("IOHIDManagerCreate", Create.self), let setMatch = sym("IOHIDManagerSetDeviceMatching", SetMatch.self),
+              let regDev = sym("IOHIDManagerRegisterDeviceMatchingCallback", RegDev.self),
+              let regVal = sym("IOHIDManagerRegisterInputValueCallback", RegVal.self),
+              let regRep = sym("IOHIDManagerRegisterInputReportCallback", RegRep.self),
+              let sched = sym("IOHIDManagerScheduleWithRunLoop", Sched.self), let open = sym("IOHIDManagerOpen", Open.self),
+              let copy = sym("IOHIDManagerCopyDevices", Copy.self) else { return }
+        guard let m = create(kCFAllocatorDefault, 0) else { add("IOHIDManagerCreate 실패"); return }
+        manager = m
+        setMatch(m, nil)
+        regDev(m, { _, _, _, dev in HIDProbe.add("붙음 " + HIDProbe.describe(dev)) }, nil)
+        regVal(m, { _, _, _, value in
+            typealias GetEl = @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer
+            typealias GetU = @convention(c) (UnsafeMutableRawPointer) -> UInt32
+            typealias GetI = @convention(c) (UnsafeMutableRawPointer) -> Int
+            guard let el = HIDProbe.sym("IOHIDValueGetElement", GetEl.self), let up = HIDProbe.sym("IOHIDElementGetUsagePage", GetU.self),
+                  let us = HIDProbe.sym("IOHIDElementGetUsage", GetU.self), let iv = HIDProbe.sym("IOHIDValueGetIntegerValue", GetI.self) else { return }
+            let e = el(value)
+            let page = up(e)
+            HIDProbe.add(String(format: "값 쪽 0x%X 번호 0x%X = %d", page, us(e), iv(value)), dedupe: page == 0x0D)
+        }, nil)
+        regRep(m, { _, _, _, type, rid, bytes, len in
+            let hex = (0..<min(len, 32)).map { String(format: "%02X", bytes[$0]) }.joined(separator: " ")
+            HIDProbe.add("보고 id \(rid) 길이 \(len): \(hex)")
+        }, nil)
+        sched(m, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        let r = open(m, 0)
+        add(String(format: "IOHIDManagerOpen 결과 0x%X (0 이면 열림)", UInt32(bitPattern: r)))
+        if let set = copy(m) {
+            let ns = Unmanaged<CFSet>.fromOpaque(set).takeRetainedValue() as NSSet
+            add("지금 보이는 입력 기기 \(ns.count)개")
+            for d in ns.allObjects { add("목록 " + describe(Unmanaged.passUnretained(d as AnyObject).toOpaque())) }
+        } else { add("입력 기기 목록 없음(막힘일 수 있음)") }
+    }
+
+    static func btInfo(_ d: AnyObject) -> String {
+        guard let o = d as? NSObject else { return "\(d)" }
+        var parts: [String] = []
+        for k in ["name", "address", "majorClass", "minorClass", "type", "paired", "connected"] where o.responds(to: NSSelectorFromString(k)) {
+            parts.append("\(k)=\(String(describing: o.value(forKey: k)))")
+        }
+        return parts.isEmpty ? o.description : parts.joined(separator: " ")
+    }
+
+    static func startBT() {
+        guard dlopen("/System/Library/PrivateFrameworks/BluetoothManager.framework/BluetoothManager", RTLD_NOW) != nil,
+              let cls = NSClassFromString("BluetoothManager") as? NSObject.Type,
+              let mgr = cls.perform(NSSelectorFromString("sharedInstance"))?.takeUnretainedValue() as? NSObject else {
+            add("BluetoothManager 못 엶"); return
+        }
+        btManager = mgr
+        add("BluetoothManager 열림")
+        let nc = NotificationCenter.default
+        for n in ["BluetoothDeviceDiscoveredNotification", "BluetoothDeviceConnectSuccessNotification", "BluetoothDeviceConnectFailedNotification",
+                  "BluetoothDevicePairingUserNumericComparisonNotification", "BluetoothDeviceDisconnectSuccessNotification", "BluetoothAvailabilityChangedNotification"] {
+            nc.addObserver(forName: Notification.Name(n), object: nil, queue: .main) { note in
+                HIDProbe.add("블투 \(n.replacingOccurrences(of: "BluetoothDevice", with: "")) \(note.object.map { HIDProbe.btInfo($0 as AnyObject) } ?? "")", dedupe: n == "BluetoothDeviceDiscoveredNotification")
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            for key in ["pairedDevices", "connectedDevices"] where mgr.responds(to: NSSelectorFromString(key)) {
+                let arr = (mgr.perform(NSSelectorFromString(key))?.takeUnretainedValue() as? [AnyObject]) ?? []
+                HIDProbe.add("블투 \(key) \(arr.count)개")
+                for d in arr { HIDProbe.add("  " + HIDProbe.btInfo(d)) }
+            }
+        }
+    }
+
+    static func scan(_ on: Bool) {
+        guard let m = btManager else { return }
+        for k in ["deviceScanningEnabled"] where m.responds(to: NSSelectorFromString("setDeviceScanningEnabled:")) {
+            m.setValue(on, forKey: k)
+            add("블투 숨은 기기 찾기 \(on ? "시작" : "멈춤")")
+        }
+    }
+
+    // 찾은 기기 중 이름에 글자가 든 것에 연결 시도
+    static var found: [NSObject] = []
+}
+
+final class ArcadeHIDTestViewController: UIViewController {
+    let text = UITextView()
+    override var prefersStatusBarHidden: Bool { return true }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        text.frame = view.bounds.insetBy(dx: 12, dy: 70)
+        text.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        text.backgroundColor = .black
+        text.textColor = UIColor(red: 0.6, green: 1, blue: 0.6, alpha: 1)
+        text.font = UIFont(name: "Menlo", size: 13)
+        text.isEditable = false
+        view.addSubview(text)
+        HIDProbe.view = text
+        let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장"]
+        for (i, t) in titles.enumerated() {
+            let b = UIButton(type: .system)
+            b.frame = CGRect(x: 12 + CGFloat(i) * 170, y: 16, width: 160, height: 44)
+            b.setTitle(t, for: .normal)
+            b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18)
+            b.backgroundColor = UIColor(white: 0.2, alpha: 1)
+            b.layer.cornerRadius = 10
+            b.tag = i
+            b.addTarget(self, action: #selector(tap(_:)), for: .touchUpInside)
+            view.addSubview(b)
+        }
+        HIDProbe.add("=== 입력 기기 시험 시작 · iOS \(UIDevice.current.systemVersion) · 패드 단추를 하나씩 눌러 보세요 ===")
+        if HIDProbe.manager == nil { HIDProbe.startHID() }
+        if HIDProbe.btManager == nil { HIDProbe.startBT() }
+        let gcs = GCController.controllers()
+        HIDProbe.add("게임 패드로 알아본 것 \(gcs.count)개 " + gcs.map { $0.vendorName ?? "?" }.joined(separator: ", "))
+    }
+
+    @objc func tap(_ b: UIButton) {
+        switch b.tag {
+        case 0: HIDProbe.scan(false); HIDProbe.save(); HIDProbe.view = nil; dismiss(animated: true, completion: nil)
+        case 1: HIDProbe.scan(true)
+        case 2: HIDProbe.scan(false)
+        default: HIDProbe.save(); HIDProbe.add("저장함: Documents/hid_log.txt")
+        }
     }
 }
 
