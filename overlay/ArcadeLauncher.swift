@@ -1412,6 +1412,29 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var peris: [UUID: CBPeripheral] = [:]
     var tried = Set<UUID>()
     var lastVal: [String: String] = [:]
+    var raw: [String] = []
+    var rawCount = 0
+    var label = "대기"
+    var lastFlush = Date.distantPast
+    static func isPad(_ n: String?) -> Bool {
+        let l = (n ?? "").lowercased()
+        return ["blade", "gamesir", "leadjoy", "xbox", "controller", "gamepad"].contains { l.contains($0) }
+    }
+    static var rawFile: URL { return PVEmulatorConfiguration.documentsPath.appendingPathComponent("ble_raw.txt") }
+    func mark(_ l: String) {
+        label = l
+        raw.append("## \(stamp()) \(l)")
+        flush(force: true)
+    }
+    func stamp() -> String { let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"; return f.string(from: Date()) }
+    func flush(force: Bool = false) {
+        guard force || Date().timeIntervalSince(lastFlush) > 1 else { return }
+        lastFlush = Date()
+        let text = raw.joined(separator: "\n") + "\n"
+        raw.removeAll()
+        if let h = try? FileHandle(forWritingTo: BLEProbe.rawFile) { h.seekToEndOfFile(); h.write(text.data(using: .utf8)!); h.closeFile() }
+        else { try? text.write(to: BLEProbe.rawFile, atomically: true, encoding: .utf8) }
+    }
 
     func start() {
         if central == nil { central = CBCentralManager(delegate: self, queue: nil) } else { go() }
@@ -1427,7 +1450,7 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         // 시스템에 이미 붙어 있는 기기(G-touch 등) — HID·배터리·기기정보 칸으로 찾기
         let ids = ["1812", "180F", "180A", "1800", "1801"].map { CBUUID(string: $0) }
         for sid in ids {
-            for p in c.retrieveConnectedPeripherals(withServices: [sid]) {
+            for p in c.retrieveConnectedPeripherals(withServices: [sid]) where BLEProbe.isPad(p.name) {
                 HIDProbe.add("이미 붙은 BLE (\(sid.uuidString) 칸) 「\(p.name ?? "-")」 \(p.identifier.uuidString.prefix(8))", dedupe: true)
                 connect(p)
             }
@@ -1442,9 +1465,10 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         let name = p.name ?? (ad[CBAdvertisementDataLocalNameKey] as? String) ?? "-"
         let svcs = ((ad[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []).map { $0.uuidString }.joined(separator: ",")
         let mfg = (ad[CBAdvertisementDataManufacturerDataKey] as? Data).map { $0.map { String(format: "%02X", $0) }.joined() } ?? ""
+        guard BLEProbe.isPad(name) else { return }   // 집 안 다른 기기는 건드리지 않음
         HIDProbe.add("BLE 찾음 「\(name)」 \(p.identifier.uuidString.prefix(8)) 세기 \(rssi) 칸 \(svcs) 제조 \(mfg)", dedupe: true)
         // 이름 있고 가까운 기기는 붙어서 칸을 들여다봄
-        if name != "-" && rssi.intValue > -75 { connect(p) }
+        connect(p)
     }
 
     func connect(_ p: CBPeripheral) {
@@ -1485,6 +1509,11 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
         let hex = (ch.value ?? Data()).prefix(40).map { String(format: "%02X", $0) }.joined(separator: " ")
+        raw.append("\(stamp()) [\(label)] \(ch.uuid.uuidString) \(hex)")
+        rawCount += 1
+        flush()
+        if rawCount % 50 == 0 { HIDProbe.add("받은 신호 \(rawCount)개") }
+        if rawCount > 30 { return }   // 처음 몇 개만 화면에, 나머지는 ble_raw.txt 로
         let key = "\(p.identifier)\(ch.uuid)"
         if lastVal[key] == hex { return }
         lastVal[key] = hex
@@ -1495,6 +1524,31 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
 final class ArcadeHIDTestViewController: UIViewController {
     let text = UITextView()
+    let guide = UILabel()
+    var steps: [String] = []
+    var stepTimer: Timer?
+
+    func runGuide() {
+        let keys = ["A", "B", "X", "Y", "십자 ↑", "십자 ↓", "십자 ←", "십자 →", "L", "R", "ZL(L2)", "ZR(R2)", "+", "−",
+                    "왼쪽 스틱 ↑", "왼쪽 스틱 ↓", "왼쪽 스틱 ←", "왼쪽 스틱 →", "왼쪽 스틱 누르기(L3)",
+                    "오른쪽 스틱 ↑", "오른쪽 스틱 ↓", "오른쪽 스틱 ←", "오른쪽 스틱 →", "오른쪽 스틱 누르기(R3)", "A+B 같이"]
+        steps = ["아무것도 누르지 마세요"]
+        for k in keys { steps.append("\(k) 누르고 계세요"); steps.append("놓으세요") }
+        steps.append("끝 — 저장했습니다")
+        stepTimer?.invalidate()
+        var i = 0
+        let next: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            guard i < self.steps.count else { self.stepTimer?.invalidate(); return }
+            let st = self.steps[i]
+            self.guide.text = st
+            self.guide.textColor = st.contains("누르고") ? ArcadeLayout.green : .white
+            BLEProbe.shared.mark(st)
+            i += 1
+        }
+        next()
+        stepTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { _ in next() }
+    }
     override var prefersStatusBarHidden: Bool { return true }
 
     override func viewDidLoad() {
@@ -1507,11 +1561,20 @@ final class ArcadeHIDTestViewController: UIViewController {
         text.font = UIFont(name: "Menlo", size: 13)
         text.isEditable = false
         view.addSubview(text)
+        guide.frame = CGRect(x: 0, y: view.bounds.height * 0.55, width: view.bounds.width, height: 120)
+        guide.autoresizingMask = [.flexibleWidth, .flexibleTopMargin]
+        guide.textAlignment = .center
+        guide.font = UIFont.boldSystemFont(ofSize: 54)
+        guide.adjustsFontSizeToFitWidth = true
+        guide.backgroundColor = UIColor(white: 0, alpha: 0.8)
+        guide.textColor = .white
+        guide.text = "「단추 안내 시작」을 누르세요"
+        view.addSubview(guide)
         HIDProbe.view = text
-        let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장", "BLE 찾기"]
+        let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장", "BLE 찾기", "단추 안내 시작"]
         for (i, t) in titles.enumerated() {
             let b = UIButton(type: .system)
-            b.frame = CGRect(x: 12 + CGFloat(i) * 150, y: 16, width: 140, height: 44)
+            b.frame = CGRect(x: 8 + CGFloat(i) * 168, y: 16, width: 160, height: 44)
             b.setTitle(t, for: .normal)
             b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18)
             b.backgroundColor = UIColor(white: 0.2, alpha: 1)
@@ -1530,11 +1593,12 @@ final class ArcadeHIDTestViewController: UIViewController {
 
     @objc func tap(_ b: UIButton) {
         switch b.tag {
-        case 0: HIDProbe.scan(false); BLEProbe.shared.stop(); HIDProbe.save(); HIDProbe.view = nil; dismiss(animated: true, completion: nil)
+        case 0: stepTimer?.invalidate(); BLEProbe.shared.flush(force: true); HIDProbe.scan(false); BLEProbe.shared.stop(); HIDProbe.save(); HIDProbe.view = nil; dismiss(animated: true, completion: nil)
         case 4: BLEProbe.shared.start()
+        case 5: runGuide()
         case 1: HIDProbe.scan(true)
         case 2: HIDProbe.scan(false)
-        case 3: HIDProbe.save(); HIDProbe.add("저장함: Documents/hid_log.txt")
+        case 3: HIDProbe.save(); BLEProbe.shared.flush(force: true); HIDProbe.add("저장함: Documents/hid_log.txt · ble_raw.txt")
         default: break
         }
     }
