@@ -79,6 +79,9 @@ jobs:
           perl -i -pe 's{^(\s*)// Warn non core dev users if they.re running in debug mode}{$1presentArcadeIfNeeded()\n$1// Warn non core dev users if they\x27re running in debug mode}' "$F"
           perl -0 -i -pe 's/(func databaseMigrationFinished\(_: Notification\) \{\n\s*MBProgressHUD\.hide\(for: view!, animated: true\))/$1\n        presentArcadeIfNeeded()/' "$F"
           grep -n "addArcadeButton()\|presentArcadeIfNeeded()" "$F"
+          # iCade 컨트롤러에 handler 를 달면 iOS 12 에서 GameController 예외로 앱이 꺼짐(12/8) → 그 고리에서 iCade 는 건너뜀
+          perl -0 -i -pe 's/controllers\(\)\.forEach \{ controller in\n(\s*)var current_state/controllers().filter { !(\$0 is PViCadeController) }.forEach { controller in\n$1var current_state/' Provenance/Provenance/Controller/PVControllerManager.swift
+          grep -n "PViCadeController) }.forEach" Provenance/Provenance/Controller/PVControllerManager.swift
           test $(grep -c "presentArcadeIfNeeded()" "$F") -ge 3
       - name: 패키지 맞추기 따로 돌려 오류 보기
         run: |

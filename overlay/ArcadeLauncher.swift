@@ -1543,8 +1543,6 @@ final class BLEPad {
     var lastChange = Date()
     var lastRaw: [UInt8] = []
     var onState: ((String) -> Void)?
-    var icadeView: UIView?
-    var icadeCount: [Int: Int] = [:]
     var wasActive = false
     var watchdog: Timer?
 
@@ -1641,41 +1639,104 @@ final class BLEPad {
     static let arcadeMap: [String: PadButton] = ["A": .a, "B": .b, "X": .x, "Y": .y, "L": .lb, "R": .rb, "+": .menu,
                                                  "up": .up, "down": .down, "left": .left, "right": .right,
                                                  "rup": .zoomIn, "rdown": .zoomOut, "rleft": .rotL, "rright": .rotR]
-    // 게임(Provenance iCade 통로): 0 위 1 오른쪽 2 아래 3 왼쪽 · 4 rightTrigger 5 leftShoulder 6 leftTrigger 7 rightShoulder 8 buttonY 9 buttonB 10 buttonX 11 buttonA
-    // 스위치 배치 → 위치대로: 아래 B=buttonA · 오른쪽 A=buttonB · 왼쪽 Y=buttonX · 위 X=buttonY
-    static let icadeMap: [String: Int] = ["up": 0, "right": 1, "down": 2, "left": 3, "B": 11, "A": 9, "Y": 10, "X": 8,
-                                          "L": 5, "R": 7, "ZL": 6, "-": 6, "ZR": 4, "+": 4]
+    // 게임: 화면의 가상 패드(PVControllerViewController)를 대신 눌러 준다 — iCade 설정은 iOS 12 에서 앱을 꺼뜨려 쓰지 않는다(12/8)
+    var dirs = Set<String>()
+    var pressedButtons: [String: JSButton] = [:]
 
     func emit(_ n: String, _ down: Bool) {
-        if down, let t = ArcadePad.shared.target, let pb = BLEPad.arcadeMap[n] { t.pad(pb) }
-        guard let idx = BLEPad.icadeMap[n] else { return }
-        let c = (icadeCount[idx] ?? 0) + (down ? 1 : -1)
-        icadeCount[idx] = max(c, 0)
-        if down && c != 1 { return }
-        if !down && c > 0 { return }
-        sendICade(idx, down)
-    }
-
-    func sendICade(_ idx: Int, _ down: Bool) {
-        if icadeView == nil { setupICade() }
-        guard let v = icadeView as? iCadeReaderView else { return }
-        let list = down ? v.onStates : v.offStates
-        guard idx < list.count else { return }
-        v.insertText(String(list[idx]))
-    }
-
-    func setupICade() {
-        if PVSettingsModel.shared.myiCadeControllerSetting != .standard {
-            PVSettingsModel.shared.myiCadeControllerSetting = .standard
+        if down, let t = ArcadePad.shared.target, let pb = BLEPad.arcadeMap[n] { t.pad(pb); return }
+        if ArcadePad.shared.target != nil { return }
+        guard let vc = BLEPad.findControllerVC() else { return }
+        let props = BLEPad.props(vc)
+        switch n {
+        case "up", "down", "left", "right":
+            if down { dirs.insert(n) } else { dirs.remove(n) }
+            guard let d = vc as? JSDPadDelegate, let pad = props["dPad"] as? JSDPad else { return }
+            let u = dirs.contains("up"), dn = dirs.contains("down"), l = dirs.contains("left"), r = dirs.contains("right")
+            var dir: JSDPadDirection = .none
+            if u && l { dir = .upLeft } else if u && r { dir = .upRight } else if dn && l { dir = .downLeft } else if dn && r { dir = .downRight }
+            else if u { dir = .up } else if dn { dir = .down } else if l { dir = .left } else if r { dir = .right }
+            if dir == .none { d.dPad(pad, didRelease: .none) } else { d.dPad(pad, didPress: dir) }
+        case "+", "-", "L3", "R3":
+            guard let ss = vc as? StartSelectDelegate else { return }
+            switch (n, down) {
+            case ("+", true): ss.pressStart(forPlayer: 0)
+            case ("+", false): ss.releaseStart(forPlayer: 0)
+            case ("-", true): ss.pressSelect(forPlayer: 0)
+            case ("-", false): ss.releaseSelect(forPlayer: 0)
+            case ("L3", true): ss.pressL3(forPlayer: 0)
+            case ("L3", false): ss.releaseL3(forPlayer: 0)
+            case ("R3", true): ss.pressR3(forPlayer: 0)
+            default: ss.releaseR3(forPlayer: 0)
+            }
+            // + 와 − 를 같이 누르면 에뮬 메뉴(저장·불러오기·나가기)
+            if down && held.contains("+") && held.contains("-") { BLEPad.pressMenu(vc) }
+        default:
+            guard let bd = vc as? JSButtonDelegate else { return }
+            if down {
+                guard let b = BLEPad.button(for: n, props) else { return }
+                pressedButtons[n] = b
+                bd.buttonPressed(b)
+            } else if let b = pressedButtons.removeValue(forKey: n) {
+                bd.buttonReleased(b)
+            }
         }
-        PVControllerManager.shared.resetICadeController()
-        func find(_ v: UIView) -> UIView? {
-            if v is iCadeReaderView { return v }
+    }
+
+    static func props(_ o: Any) -> [String: Any] {
+        var out: [String: Any] = [:]
+        var m: Mirror? = Mirror(reflecting: o)
+        while let mm = m {
+            for c in mm.children {
+                guard let l = c.label else { continue }
+                let v = Mirror(reflecting: c.value)
+                if v.displayStyle == .optional, let f = v.children.first { out[l] = f.value } else { out[l] = c.value }
+            }
+            m = mm.superclassMirror
+        }
+        return out
+    }
+
+    static func findControllerVC() -> UIViewController? {
+        func walk(_ v: UIViewController?) -> UIViewController? {
+            guard let v = v else { return nil }
+            if v is JSButtonDelegate && v is JSDPadDelegate { return v }
+            for c in v.children { if let f = walk(c) { return f } }
+            return walk(v.presentedViewController)
+        }
+        return walk(UIApplication.shared.keyWindow?.rootViewController)
+    }
+
+    // 스위치 배치 패드(오른쪽 A·아래 B·위 X·왼쪽 Y): 같은 글자 단추가 있으면 그것, 없으면 같은 위치 단추
+    static func button(for n: String, _ p: [String: Any]) -> JSButton? {
+        switch n {
+        case "L": return p["leftShoulderButton"] as? JSButton
+        case "R": return p["rightShoulderButton"] as? JSButton
+        case "ZL": return (p["leftShoulderButton2"] as? JSButton) ?? (p["zTriggerButton"] as? JSButton)
+        case "ZR": return (p["rightShoulderButton2"] as? JSButton) ?? (p["zTriggerButton"] as? JSButton)
+        default: break
+        }
+        guard let g = p["buttonGroup"] as? UIView else { return nil }
+        let bs = g.subviews.compactMap { $0 as? JSButton }
+        guard !bs.isEmpty else { return nil }
+        if let b = bs.first(where: { $0.titleLabel?.text == n }) { return b }
+        switch n {
+        case "A": return bs.max { $0.frame.midX < $1.frame.midX }
+        case "Y": return bs.min { $0.frame.midX < $1.frame.midX }
+        case "B": return bs.max { $0.frame.midY < $1.frame.midY }
+        case "X": return bs.min { $0.frame.midY < $1.frame.midY }
+        default: return nil
+        }
+    }
+
+    static func pressMenu(_ vc: UIViewController) {
+        func find(_ v: UIView) -> MenuButton? {
+            if let m = v as? MenuButton { return m }
             for s in v.subviews { if let f = find(s) { return f } }
             return nil
         }
-        for w in UIApplication.shared.windows { if let f = find(w) { icadeView = f; break } }
-        HIDProbe.add("게임 입력 통로(iCade) " + (icadeView == nil ? "못 찾음" : "연결"))
+        var p: UIViewController? = vc
+        while let q = p { if let m = find(q.view) { m.sendActions(for: .touchUpInside); return }; p = q.parent }
     }
 }
 
@@ -1871,6 +1932,11 @@ extension PVGameLibraryViewController {
         presentArcadeIfNeeded()
     }
     func addArcadeButton() {
+        // v2.8 이 켠 iCade 설정이 iOS 12 에서 앱을 꺼뜨림 → 되돌린다(12/8)
+        if PVSettingsModel.shared.myiCadeControllerSetting != .disabled {
+            PVSettingsModel.shared.myiCadeControllerSetting = .disabled
+            PVControllerManager.shared.resetICadeController()
+        }
         let b = UIBarButtonItem(title: "🕹 오락실", style: .plain, target: self, action: #selector(showArcade))
         navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [b]
     }
