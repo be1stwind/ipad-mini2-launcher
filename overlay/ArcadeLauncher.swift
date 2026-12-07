@@ -773,7 +773,10 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     func pad(_ b: PadButton) {
         if let c = chooser { c.pad(b); return }
-        if let iv = sceneInsert { if b == .b { iv.cancel() }; return }
+        if let iv = sceneInsert {
+            if b == .b { iv.cancel() } else if b == .a { iv.go() }
+            return
+        }
         guard !launching else { return }
         switch b {
         case .up: if entries.indices.contains(current), entries[current].members.count > 1 { openChooser() }
@@ -920,7 +923,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
                                            title: img("title") ?? img("shot"), logo: img("logo"),
                                            box: hero ?? coverImage(e), boxIsHero: hero != nil, shot: img("shot") ?? img("title"),
                                            name: e.title, meta: ([sys.name] + [e.line]).filter { !$0.isEmpty }.joined(separator: "  ·  "),
-                                           desc: e.desc, cancelLabel: ArcadePad.shared.connected ? "\(ArcadePad.shared.name("b")) 취소" : nil)
+                                           desc: e.desc, cancelLabel: ArcadePad.shared.connected ? ("\(ArcadePad.shared.name("a")) 꽂기    \(ArcadePad.shared.name("b")) 뒤로", "\(ArcadePad.shared.name("b")) 취소") : nil)
             iv.onDone = { [weak iv] in if let iv = iv { start(iv) } }
             iv.onCancel = { [weak self, weak iv] in
                 iv?.removeFromSuperview()
@@ -929,7 +932,6 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             }
             sceneInsert = iv
             view.addSubview(iv)
-            iv.run()
             return
         }
         let cart = PackTone.apply(ArcadeStore.thumb(store.url(e.images["cart"] ?? sys?.images["cart"]), maxPixel: 700))
@@ -1142,6 +1144,9 @@ final class ArcadeSceneInsertView: UIView {
     private var link: CADisplayLink?
     private var t0: CFTimeInterval = 0
     private var clicked = false, finished = false
+    private(set) var started = false                            // 처음엔 설명을 띄워 두고 기다림, A(또는 탭) 한 번 더 = 꽂기
+    private var hintLabel: UILabel?
+    private var hintA = "", hintB = ""
 
     private let sceneLayer = CALayer()
     private let screenLayer = CALayer()
@@ -1158,7 +1163,7 @@ final class ArcadeSceneInsertView: UIView {
     private var glassRect = CGRect.zero
 
     init(frame: CGRect, slot: ArcadeSlot, scene: UIImage, cart: UIImage?, title: UIImage?,
-         logo: UIImage?, box: UIImage?, boxIsHero: Bool, shot: UIImage?, name: String, meta: String, desc: String, cancelLabel: String?) {
+         logo: UIImage?, box: UIImage?, boxIsHero: Bool, shot: UIImage?, name: String, meta: String, desc: String, cancelLabel: (String, String)?) {
         self.slot = slot
         super.init(frame: frame)
         backgroundColor = UIColor(red: 8 / 255, green: 9 / 255, blue: 14 / 255, alpha: 1)
@@ -1304,8 +1309,10 @@ final class ArcadeSceneInsertView: UIView {
             addSubview(iv)
         }
         if let c = cancelLabel {
+            hintA = c.0; hintB = c.1
             let lb = UILabel()
-            lb.text = c
+            lb.text = hintA
+            hintLabel = lb
             lb.font = UIFont.systemFont(ofSize: 11 * dp)
             lb.textColor = UIColor(red: 190 / 255, green: 196 / 255, blue: 215 / 255, alpha: 1)
             lb.sizeToFit()
@@ -1315,6 +1322,9 @@ final class ArcadeSceneInsertView: UIView {
         let dt = UITapGestureRecognizer(target: self, action: #selector(cancel))
         dt.numberOfTapsRequired = 2
         addGestureRecognizer(dt)
+        let st = UITapGestureRecognizer(target: self, action: #selector(go))   // 한 번 탭 = 꽂기, 두 번 탭 = 뒤로
+        st.require(toFail: dt)
+        addGestureRecognizer(st)
         update(0)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -1381,7 +1391,10 @@ final class ArcadeSceneInsertView: UIView {
 
     static func ease(_ t: CGFloat) -> CGFloat { let x = max(0, min(1, t)); return x * x * (3 - 2 * x) }
 
-    func run() {
+    @objc func go() {
+        guard !started, !finished else { return }
+        started = true
+        if let lb = hintLabel { lb.text = hintB; lb.sizeToFit(); lb.frame.origin.y = bounds.height - 10 * min(bounds.height / 420, bounds.width / 900) - lb.frame.height }
         t0 = CACurrentMediaTime()
         link = CADisplayLink(target: self, selector: #selector(tick))
         link?.add(to: .main, forMode: .common)
