@@ -175,7 +175,10 @@ final class ArcadePad {
     weak var target: ArcadePadTarget?
     var onChange: (() -> Void)?
     private var lastX: Float = 0, lastY: Float = 0, lastRY: Float = 0
-    var labels: [String: String] = ["a": "A", "b": "B", "x": "X", "y": "Y", "lb": "LB", "rb": "RB", "menu": "≡"]
+    // 기본 = 리드조이 BLADE PLUS(스위치 배치: 오른쪽 A·아래 B·위 X·왼쪽 Y, 12/7 대표). 
+    // iOS 는 위치로 읽는다(아래=buttonA, 오른쪽=buttonB, 왼쪽=buttonX, 위=buttonY) → 스위치 배치면 글자에 맞춰 바꿔 잇는다.
+    var labels: [String: String] = ["a": "A", "b": "B", "x": "X", "y": "Y", "lb": "L", "rb": "R", "menu": "+"]
+    var nintendo = true
 
     init() {
         NotificationCenter.default.addObserver(forName: .GCControllerDidConnect, object: nil, queue: .main) { [weak self] _ in self?.attach(); self?.onChange?() }
@@ -184,6 +187,7 @@ final class ArcadePad {
            let obj = (try? JSONSerialization.jsonObject(with: data, options: [])) as? [String: Any] {
             let p = (obj["active"] as? String).flatMap { obj[$0] as? [String: Any] } ?? obj
             for (k, v) in p { if let s = v as? String { labels[k] = s } else if let d = v as? [String: Any], let s = d["name"] as? String { labels[k] = s } }
+            if let lay = p["layout"] as? String { nintendo = lay.lowercased().contains("switch") || lay.lowercased().contains("nintendo") }
         }
     }
 
@@ -198,10 +202,10 @@ final class ArcadePad {
             return { [weak self] _, _, pressed in if pressed { DispatchQueue.main.async { self?.target?.pad(b) } } }
         }
         if let g = c.extendedGamepad {
-            g.buttonA.valueChangedHandler = press(.a)
-            g.buttonB.valueChangedHandler = press(.b)
-            g.buttonX.valueChangedHandler = press(.x)
-            g.buttonY.valueChangedHandler = press(.y)
+            g.buttonA.valueChangedHandler = press(nintendo ? .b : .a)
+            g.buttonB.valueChangedHandler = press(nintendo ? .a : .b)
+            g.buttonX.valueChangedHandler = press(nintendo ? .y : .x)
+            g.buttonY.valueChangedHandler = press(nintendo ? .x : .y)
             g.leftShoulder.valueChangedHandler = press(.lb)
             g.rightShoulder.valueChangedHandler = press(.rb)
             g.dpad.valueChangedHandler = { [weak self] _, x, y in self?.stick(x, y) }
@@ -211,10 +215,10 @@ final class ArcadePad {
                 g.rightThumbstickButton?.valueChangedHandler = press(.r3)
             }
         } else if let g = c.gamepad {
-            g.buttonA.valueChangedHandler = press(.a)
-            g.buttonB.valueChangedHandler = press(.b)
-            g.buttonX.valueChangedHandler = press(.x)
-            g.buttonY.valueChangedHandler = press(.y)
+            g.buttonA.valueChangedHandler = press(nintendo ? .b : .a)
+            g.buttonB.valueChangedHandler = press(nintendo ? .a : .b)
+            g.buttonX.valueChangedHandler = press(nintendo ? .y : .x)
+            g.buttonY.valueChangedHandler = press(nintendo ? .x : .y)
             g.leftShoulder.valueChangedHandler = press(.lb)
             g.rightShoulder.valueChangedHandler = press(.rb)
             g.dpad.valueChangedHandler = { [weak self] _, x, y in self?.stick(x, y) }
