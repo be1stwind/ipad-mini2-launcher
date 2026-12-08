@@ -2955,6 +2955,9 @@ extension PVGameLibraryViewController {
             PVSettingsModel.shared.myiCadeControllerSetting = .disabled
             PVControllerManager.shared.resetICadeController()
         }
+        // 팩을 꽂으면 「Save State Detected」 묻지 않고 늘 처음부터(12/8 대표 「무조건 리스타트로」)
+        if PVSettingsModel.shared.askToAutoLoad { PVSettingsModel.shared.askToAutoLoad = false }
+        if PVSettingsModel.shared.autoLoadSaves { PVSettingsModel.shared.autoLoadSaves = false }
         let b = UIBarButtonItem(title: "🕹 오락실", style: .plain, target: self, action: #selector(showArcade))
         navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [b]
     }
