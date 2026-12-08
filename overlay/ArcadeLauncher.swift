@@ -704,7 +704,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             var items: [(String, String)] = [("◀▶", "고르기")]
             if entries.indices.contains(current), entries[current].members.count > 1 { items.append(("▲", entries[current].groupKind == "disc" ? "디스크 고르기" : "판 고르기")) }
             items += [(p.name("x"), "팩 구경"), (p.name("y"), "즐겨찾기"), (p.name("b"), only)]
-            hintBar.set(left: ("☰", "메뉴"), right: items)
+            hintBar.set(left: (BLEPad.shared.active ? "+" : "☰", "메뉴"), right: items)   // 블레이드 패드는 + 가 메뉴(12/8 대표)
             lbBadge.text = p.name("lb"); rbBadge.text = p.name("rb")
             lbBadge.isHidden = tabs.count < 2; rbBadge.isHidden = tabs.count < 2
             layoutTabBadges()
@@ -937,6 +937,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         guard let lib = library, !launching else { HIDProbe.add("팩 고름 무시(launching=\(launching), library=\(library != nil))"); return }
         launching = true
         HIDProbe.add("팩 고름 「\(game.title)」")
+        // 게임을 끝내고 돌아올 때 프로비넌스 원래 목록이 비치지 않게, 목록 화면 위에 지금 오락실 모습을 덮어 둔다(12/8 대표)
+        ArcadeCover.put(on: lib, from: view)
         let sys: ArcadeSystem? = tabs.indices.contains(tabIndex) ? tabs[tabIndex].sys : nil
         let start: (UIView) -> Void = { [weak self] insert in
             guard let self = self else { return }
@@ -1684,6 +1686,8 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
     let dots = UIPageControl()
     let textScroll = UIScrollView()
     let hint = UILabel()
+    let hintBar = ArcadeHintBar()
+    let playBadge = ArcadeBadge()
     let playButton = UIButton(type: .custom)
 
     // 대표 지시(12/7): 앞면 → 3D 상자 → 상자 펼침(뒷면·옆면) → 카트리지 → 게임 화면 → 설명서
@@ -1747,6 +1751,9 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
         playButton.frame = CGRect(x: 32, y: h - 124, width: 200, height: 56)
         playButton.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
         view.addSubview(playButton)
+        playBadge.dark = true
+        playBadge.frame = CGRect(x: 30, y: 12, width: 32, height: 32)
+        playButton.addSubview(playBadge)
 
         card.frame = CGRect(x: 396, y: 56, width: w - 420, height: h - 112)
         card.backgroundColor = UIColor(white: 0.03, alpha: 0.95)
@@ -1807,6 +1814,8 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
         hint.textColor = UIColor(white: 0.8, alpha: 1)
         hint.textAlignment = .right
         view.addSubview(hint)
+        hintBar.frame = CGRect(x: 18, y: h - ArcadeLayout.hintHeight - 4, width: w - 36, height: ArcadeLayout.hintHeight)
+        view.addSubview(hintBar)
         updateHint()
         updatePage()
     }
@@ -1814,9 +1823,17 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
     func updateHint() {
         let p = ArcadePad.shared
         if p.connected {
-            playButton.setTitle("\(p.name("a"))  시작", for: .normal)
-            hint.text = "◀▶ 넘기기(확대 중엔 십자로 이동) · 오른쪽 스틱 ↕ 확대·축소 · ↔ 돌리기 · \(p.name("a")) 시작 · \(p.name("b")) 돌아가기"
+            // 첫 화면과 같게: 시작 알약 안 검은 원 「A」, 안내 줄은 흰 단추 표시(12/8 대표 「팩 구경하는 화면에서는 또 시작의 A가 그냥 글씨만 있어」)
+            playButton.setTitle("     시작", for: .normal)
+            playBadge.text = p.name("a")
+            playBadge.isHidden = false
+            hint.isHidden = true
+            hintBar.isHidden = false
+            hintBar.set(left: (p.name("b"), "돌아가기"), right: [("◀▶", "넘기기"), ("R↕", "확대·축소"), ("R↔", "돌리기"), (p.name("a"), "시작")])
         } else {
+            playBadge.isHidden = true
+            hint.isHidden = false
+            hintBar.isHidden = true
             playButton.setTitle("▶  시작", for: .normal)
             hint.text = "옆으로 밀어 넘기기 · 두 손가락이나 －＋ 확대·축소 · 두 번 톡 = 2배 · ⟲⟳ 돌리기 · 아래로 밀면 닫기"
         }
@@ -2234,6 +2251,7 @@ final class BLEPad {
         if active != wasActive { wasActive = active; ArcadePad.shared.onChange?() }
         // 게임 중에는 화면이 저절로 어두워지거나 꺼지지 않게 한다(12/8 대표 「게임하는 도중에 어두워지던데」)
         let inGame = BLEPad.emulatorVC() != nil
+        ArcadeCover.check(inGame: inGame)
         if UIApplication.shared.isIdleTimerDisabled != inGame {
             UIApplication.shared.isIdleTimerDisabled = inGame
             HIDProbe.add(inGame ? "게임 중 화면 꺼짐 막음" : "화면 꺼짐 원래대로")
@@ -2941,7 +2959,7 @@ extension PVGameLibraryViewController {
         let vc = ArcadeViewController()
         vc.library = self
         vc.modalPresentationStyle = .fullScreen
-        present(vc, animated: false, completion: nil)
+        present(vc, animated: false, completion: { ArcadeCover.remove() })
         _ = BLEPad.shared
         BLEProbe.shared.start()   // BLADE PLUS(G-touch) 무선 패드 자동 연결
     }
@@ -2960,6 +2978,37 @@ extension PVGameLibraryViewController {
         if PVSettingsModel.shared.autoLoadSaves { PVSettingsModel.shared.autoLoadSaves = false }
         let b = UIBarButtonItem(title: "🕹 오락실", style: .plain, target: self, action: #selector(showArcade))
         navigationItem.rightBarButtonItems = (navigationItem.rightBarButtonItems ?? []) + [b]
+    }
+}
+
+// 게임 중 목록 화면을 덮는 그림. 게임이 끝나 목록이 드러나도 오락실 모습이 보이고, 오락실이 다시 뜨면 걷는다.
+enum ArcadeCover {
+    static weak var view: UIView?
+    static var since = Date()
+    static func put(on lib: UIViewController, from: UIView) {
+        remove()
+        let r = UIGraphicsImageRenderer(bounds: from.bounds)
+        let img = r.image { _ in _ = from.drawHierarchy(in: from.bounds, afterScreenUpdates: false) }
+        guard let host = lib.navigationController?.view ?? lib.view else { return }
+        let v = UIImageView(image: img)
+        v.backgroundColor = .black
+        v.contentMode = .scaleAspectFill
+        v.frame = host.bounds
+        v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        v.isUserInteractionEnabled = true      // 덮인 동안 원래 목록을 잘못 누르지 않게
+        host.addSubview(v)
+        view = v
+        since = Date()
+    }
+    static func remove() { view?.removeFromSuperview(); view = nil }
+    // 안전장치: 게임도 오락실도 안 뜬 채 10초가 지나면(게임 실패 등) 걷어 원래 목록이 보이게
+    static func check(inGame: Bool) {
+        guard let v = view else { return }
+        if inGame { since = Date(); return }
+        var top = v.window?.rootViewController
+        while let p = top?.presentedViewController { top = p }
+        if top is UIAlertController { remove(); return }
+        if Date().timeIntervalSince(since) > 10 { remove() }
     }
 }
 
