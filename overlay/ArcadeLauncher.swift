@@ -587,9 +587,9 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         titleLabel.frame = CGRect(x: L, y: baseY, width: 720, height: 48)
         lineLabel.frame = CGRect(x: L, y: baseY + 52, width: 720, height: 24)
         descLabel.frame = CGRect(x: L, y: baseY + 82, width: ArcadeLayout.descWidth, height: 46)
-        playButton.frame = CGRect(x: L, y: baseY + 142, width: 190, height: 50)
-        favButton.frame = CGRect(x: L + 206, y: baseY + 142, width: 200, height: 50)
-        packButton.frame = CGRect(x: L + 422, y: baseY + 142, width: 170, height: 50)
+        playButton.frame = CGRect(x: L, y: baseY + 142, width: 200, height: 50)
+        favButton.frame = CGRect(x: L + 216, y: baseY + 142, width: 200, height: 50)
+        packButton.frame = CGRect(x: L + 432, y: baseY + 142, width: 170, height: 50)
         let fade: CGFloat = 70   // 큰 그림과 표지 줄 사이를 70pt 그라데이션으로 잇는다
         shelfBack.frame = CGRect(x: 0, y: box.maxY - fade, width: w, height: h - box.maxY + fade)
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -701,16 +701,13 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         let only = favOnly ? "전체 보기" : "즐겨찾기만"
         if p.connected {
             // 노트20처럼: 시작 알약 안에 검은 원 「A」, 안내 줄은 흰 단추 표시 + 회색 글, 기종 줄 양끝에 L·R 단추(12/8 대표)
-            playButton.setTitle("      시작", for: .normal)
-            playBadge.text = p.name("a")
-            playBadge.isHidden = false
-            playBadge.font = UIFont.systemFont(ofSize: 24, weight: .black)
-            playBadge.frame = CGRect(x: 22, y: 6, width: 38, height: 38)
+            ArcadeBadge.setPlay(playButton, p.name("a"))
+            playBadge.isHidden = true
             favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("\(p.name("x"))  팩 구경", for: .normal)
             hintLabel.isHidden = true
             hintBar.isHidden = entries.isEmpty && !favOnly
-            var items: [(String, String)] = [("◀▶", "고르기")]
+            var items: [(String, String)] = [("◀\u{FE0E}▶\u{FE0E}", "고르기")]
             if entries.indices.contains(current), entries[current].members.count > 1 { items.append(("▲", entries[current].groupKind == "disc" ? "디스크 고르기" : "판 고르기")) }
             items += [(p.name("x"), "팩 구경"), (p.name("y"), "즐겨찾기"), (p.name("b"), only)]
             hintBar.set(left: (BLEPad.shared.active ? "+" : "☰", "메뉴"), right: items)   // 블레이드 패드는 + 가 메뉴(12/8 대표)
@@ -722,7 +719,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             hintBar.isHidden = true
             hintLabel.isHidden = entries.isEmpty && !favOnly
             lbBadge.isHidden = true; rbBadge.isHidden = true
-            playButton.setTitle("▶  시작", for: .normal)
+            ArcadeBadge.setPlay(playButton, nil)
             favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("ⓘ  팩 구경", for: .normal)
             hintLabel.text = "밀어서 고르기 · 가운데 표지 누르면 시작\(groupHint(pad: false)) · 큰 그림 옆으로 밀면 기종 · 즐겨찾기 길게 누르면 \(only)"
@@ -1611,7 +1608,7 @@ final class ArcadeSceneInsertView: UIView {
     }
 }
 
-// MARK: 팩 구경 — 그림마다 확대·축소(1~4배), 두 번 탭 = 맞춤↔2배, 좌우 90° 회전(게임별 기억)
+// MARK: 팩 구경 — 그림마다 확대·축소(1~4배), 두 번 탭 = 맞춤↔\u{FE0E}2배, 좌우 90° 회전(게임별 기억)
 
 final class ArcadeZoomPage: UIScrollView, UIScrollViewDelegate {
     let imageView = UIImageView()
@@ -1730,7 +1727,7 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
         view.addSubview(back)
 
         let close = UIButton(type: .custom)
-        close.setTitle("◀ 돌아가기", for: .normal)
+        close.setTitle("◀\u{FE0E} 돌아가기", for: .normal)
         close.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18)
         close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         close.frame = CGRect(x: 20, y: 12, width: 140, height: 36)
@@ -1835,17 +1832,16 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
         let p = ArcadePad.shared
         if p.connected {
             // 첫 화면과 같게: 시작 알약 안 검은 원 「A」, 안내 줄은 흰 단추 표시(12/8 대표 「팩 구경하는 화면에서는 또 시작의 A가 그냥 글씨만 있어」)
-            playButton.setTitle("      시작", for: .normal)
-            playBadge.text = p.name("a")
-            playBadge.isHidden = false
+            ArcadeBadge.setPlay(playButton, p.name("a"))
+            playBadge.isHidden = true
             hint.isHidden = true
             hintBar.isHidden = false
-            hintBar.set(left: (p.name("b"), "돌아가기"), right: [("◀▶", "넘기기"), ("R↕", "확대·축소"), ("R↔", "돌리기"), (p.name("a"), "시작")])
+            hintBar.set(left: (p.name("b"), "돌아가기"), right: [("◀\u{FE0E}▶\u{FE0E}", "넘기기"), ("R↕\u{FE0E}", "확대·축소"), ("R↔\u{FE0E}", "돌리기"), (p.name("a"), "시작")])
         } else {
             playBadge.isHidden = true
             hint.isHidden = false
             hintBar.isHidden = true
-            playButton.setTitle("▶  시작", for: .normal)
+            ArcadeBadge.setPlay(playButton, nil)
             hint.text = "옆으로 밀어 넘기기 · 두 손가락이나 －＋ 확대·축소 · 두 번 톡 = 2배 · ⟲⟳ 돌리기 · 아래로 밀면 닫기"
         }
     }
@@ -2216,6 +2212,21 @@ final class BLEPad {
     var maskLearned: [String: Int] = [:]
     var lastHat = 0
     var held = Set<String>()
+    var repeatTimer: Timer?, repeatName: String?
+    func stopRepeat() { repeatTimer?.invalidate(); repeatTimer = nil; repeatName = nil }
+    func startRepeat(_ n: String, _ pb: PadButton) {
+        stopRepeat()
+        guard ["up", "down", "left", "right", "rup", "rdown"].contains(n) else { return }
+        repeatName = n
+        repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+            guard let s = self, s.repeatName == n else { return }
+            s.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+                guard let s = self else { return }
+                guard s.held.contains(n), let t = ArcadePad.shared.target else { s.stopRepeat(); return }
+                t.pad(pb)
+            }
+        }
+    }
     var lastPacket = Date.distantPast
     var lastChange = Date()
     var lastRaw: [UInt8] = []
@@ -2655,7 +2666,10 @@ final class BLEPad {
 
     func emit(_ n: String, _ down: Bool) {
         if HIDProbe.view != nil { return }   // 시험 화면에서는 단추를 보내지 않는다(+ 가 화면을 닫던 것)
-        if down, let t = ArcadePad.shared.target, let pb = BLEPad.arcadeMap[n] { t.pad(pb); return }
+        if let t = ArcadePad.shared.target, let pb = BLEPad.arcadeMap[n] {
+            if down { t.pad(pb); startRepeat(n, pb) } else if repeatName == n { stopRepeat() }
+            return
+        }
         if ArcadePad.shared.target != nil { return }
         if hotkey(n, down) { return }
         guard let vc = BLEPad.findControllerVC() else { return }
@@ -2749,7 +2763,7 @@ final class BLEPad {
         // 등 뒤 단추(12/9): L4 = 저장·불러오기 메뉴, R4 = 누르는 동안 빨리 감기. 게임 밖에서는 아무 일 안 함
         if n == "L4" || n == "R4" {
             guard let e = BLEPad.emulatorVC() else { return true }
-            if n == "R4" { e.core.gameSpeed = down ? (GameSpeed(rawValue: 2) ?? .normal) : .normal; BLEPad.toast(e, down ? "빨리 감기 ▶▶" : "보통 속도") }
+            if n == "R4" { e.core.gameSpeed = down ? (GameSpeed(rawValue: 2) ?? .normal) : .normal; BLEPad.toast(e, down ? "빨리 감기 ▶\u{FE0E}▶\u{FE0E}" : "보통 속도") }
             else if down { openSaveMenu(e) }
             return true
         }
@@ -2771,7 +2785,7 @@ final class BLEPad {
         case "R":
             consumed.insert("-")
             openSaveMenu(e)
-        case "ZR": e.core.gameSpeed = GameSpeed(rawValue: 2) ?? .normal; BLEPad.toast(e, "빨리 감기 ▶▶")
+        case "ZR": e.core.gameSpeed = GameSpeed(rawValue: 2) ?? .normal; BLEPad.toast(e, "빨리 감기 ▶\u{FE0E}▶\u{FE0E}")
         case "ZL": BLEPad.toast(e, "되감기는 이 에뮬에 없습니다")
         case "A": saveSlot = max(0, saveSlot - 1); BLEPad.toast(e, "상태 슬롯 \(saveSlot)")
         case "Y": saveSlot = min(9, saveSlot + 1); BLEPad.toast(e, "상태 슬롯 \(saveSlot)")
@@ -3080,7 +3094,7 @@ final class ArcadeChooserView: UIView {
             x += bw + gap
         }
         let hint = UILabel(frame: CGRect(x: 20, y: 196, width: panel.bounds.width - 40, height: 40))
-        hint.text = padNames.map { "◀▶ 고르기 · \($0.0) 시작 · \($0.1) 닫기" } ?? "누르면 시작 · 바깥을 누르면 닫기"
+        hint.text = padNames.map { "◀\u{FE0E}▶\u{FE0E} 고르기 · \($0.0) 시작 · \($0.1) 닫기" } ?? "누르면 시작 · 바깥을 누르면 닫기"
         hint.textAlignment = .center
         hint.textColor = UIColor(white: 0.75, alpha: 1)
         hint.font = UIFont.systemFont(ofSize: 17)
@@ -3244,7 +3258,7 @@ enum ArcadeCurtain {
     }
 }
 
-// 저장·불러오기 메뉴(노트20 레트로아크 빠른 메뉴 「상태 저장」과 같게: 상태 슬롯 ◀▶ · 상태 저장 · 상태 불러오기, 12/8 대표)
+// 저장·불러오기 메뉴(노트20 레트로아크 빠른 메뉴 「상태 저장」과 같게: 상태 슬롯 ◀\u{FE0E}▶\u{FE0E} · 상태 저장 · 상태 불러오기, 12/8 대표)
 // 프로비넌스엔 번호 칸이 없어서, 게임마다 「슬롯 번호 → 저장 id」 를 따로 기억한다. 같은 슬롯에 다시 저장하면 그 슬롯의 예전 저장은 지운다(덮어쓰기).
 final class ArcadeSaveMenu: UIView, ArcadePadTarget {
     let e: PVEmulatorViewController
@@ -3309,7 +3323,7 @@ final class ArcadeSaveMenu: UIView, ArcadePadTarget {
         card.addSubview(info)
         let hint = UILabel(frame: CGRect(x: 24, y: h - 34, width: w - 48, height: 22))
         let p = ArcadePad.shared
-        hint.text = "▲▼ 고르기 · ◀▶ 슬롯 바꾸기 · \(p.name("a")) 확인 · \(p.name("b")) 돌아가기"
+        hint.text = "▲▼ 고르기 · ◀\u{FE0E}▶\u{FE0E} 슬롯 바꾸기 · \(p.name("a")) 확인 · \(p.name("b")) 돌아가기"
         hint.font = UIFont.systemFont(ofSize: 14)
         hint.textColor = UIColor(white: 0.7, alpha: 1)
         card.addSubview(hint)
@@ -3319,7 +3333,7 @@ final class ArcadeSaveMenu: UIView, ArcadePadTarget {
     }
     func refresh() {
         for (i, l) in rows.enumerated() {
-            l.text = "  " + (i == 0 ? "상태 슬롯   ◀  \(slot)  ▶" : items[i])
+            l.text = "  " + (i == 0 ? "상태 슬롯   ◀\u{FE0E}  \(slot)  ▶\u{FE0E}" : items[i])
             l.backgroundColor = i == row ? UIColor(white: 1, alpha: 0.9) : .clear
             l.textColor = i == row ? .black : .white
         }
@@ -3405,6 +3419,31 @@ final class ArcadeBadge: UILabel {
         return CGSize(width: max(h, t.width + ((text ?? "").count > 1 ? 22 : 0)), height: h)
     }
     override func layoutSubviews() { super.layoutSubviews(); layer.cornerRadius = bounds.height / 2 }
+    // 시작 단추 안 검은 원 「A」: 따로 얹지 않고 단추 그림으로 넣어 글자와 함께 가운데 정렬(12/9 대표 「원이랑 정렬도 안맞고」)
+    static func image(_ t: String, _ d: CGFloat = 32) -> UIImage {
+        let f = UIFont.systemFont(ofSize: d * 0.66, weight: .black)
+        let s = NSAttributedString(string: t, attributes: [.font: f, .foregroundColor: UIColor.white])
+        let ts = s.size()
+        let w = max(d, ceil(ts.width) + 14)
+        return UIGraphicsImageRenderer(size: CGSize(width: w, height: d)).image { _ in
+            UIColor.black.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: d), cornerRadius: d / 2).fill()
+            s.draw(at: CGPoint(x: (w - ts.width) / 2, y: (d - ts.height) / 2))
+        }.withRenderingMode(.alwaysOriginal)
+    }
+    static func setPlay(_ b: UIButton, _ key: String?) {
+        b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 22)
+        if let k = key {
+            b.setImage(ArcadeBadge.image(k), for: .normal)
+            b.setTitle("시작", for: .normal)
+            b.imageEdgeInsets = UIEdgeInsets(top: 0, left: -5, bottom: 0, right: 5)
+            b.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: -5)
+        } else {
+            b.setImage(nil, for: .normal)
+            b.setTitle("▶\u{FE0E}  시작", for: .normal)
+            b.imageEdgeInsets = .zero; b.titleEdgeInsets = .zero
+        }
+    }
 }
 
 final class ArcadeHintBar: UIView {
@@ -3432,7 +3471,7 @@ final class ArcadeHintBar: UIView {
         let h = bounds.height
         func place(_ pair: (ArcadeBadge, UILabel), x: CGFloat) -> CGFloat {
             let bs = pair.0.sizeThatFits(.zero)
-            let bw = pair.0.text == "☰" || pair.0.text == "◀▶" ? max(bs.width, 44) : bs.width
+            let bw = pair.0.text == "☰" || pair.0.text == "◀\u{FE0E}▶\u{FE0E}" ? max(bs.width, 44) : bs.width
             pair.0.frame = CGRect(x: x, y: (h - 28) / 2, width: bw, height: 28)
             pair.1.sizeToFit()
             pair.1.frame = CGRect(x: x + bw + 8, y: (h - pair.1.bounds.height) / 2, width: pair.1.bounds.width, height: pair.1.bounds.height)
