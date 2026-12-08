@@ -220,7 +220,7 @@ final class ArcadePad {
         }
     }
 
-    var connected: Bool { return !GCController.controllers().isEmpty || BLEPad.shared.active }
+    var connected: Bool { return !GCController.controllers().isEmpty || BLEPad.shared.active || BLEPad.shared.linked }
     func name(_ k: String) -> String { return labels[k] ?? k.uppercased() }
 
     // 오락실이 보일 때만 붙이고, 게임으로 넘어가기 전에 뗀다(에뮬 조작과 겹치지 않게)
@@ -689,14 +689,18 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     func updateHint() {
         let p = ArcadePad.shared
         let fav = entries.indices.contains(current) && ArcadeFavs.has(entries[current].game)
+        // 노트20처럼 즐겨찾기한 게임이면 노란 단추에 검은 글씨(12/9 대표)
+        favButton.backgroundColor = fav ? UIColor(red: 1, green: 0.82, blue: 0.1, alpha: 1) : UIColor(white: 0, alpha: 0.35)
+        favButton.setTitleColor(fav ? .black : .white, for: .normal)
         let star = fav ? "★" : "☆"
         let only = favOnly ? "전체 보기" : "즐겨찾기만"
         if p.connected {
             // 노트20처럼: 시작 알약 안에 검은 원 「A」, 안내 줄은 흰 단추 표시 + 회색 글, 기종 줄 양끝에 L·R 단추(12/8 대표)
-            playButton.setTitle("     시작", for: .normal)
+            playButton.setTitle("      시작", for: .normal)
             playBadge.text = p.name("a")
             playBadge.isHidden = false
-            playBadge.frame = CGRect(x: 30, y: 9, width: 32, height: 32)
+            playBadge.font = UIFont.systemFont(ofSize: 24, weight: .black)
+            playBadge.frame = CGRect(x: 22, y: 6, width: 38, height: 38)
             favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("\(p.name("x"))  팩 구경", for: .normal)
             hintLabel.isHidden = true
@@ -1752,7 +1756,8 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
         playButton.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
         view.addSubview(playButton)
         playBadge.dark = true
-        playBadge.frame = CGRect(x: 30, y: 12, width: 32, height: 32)
+        playBadge.font = UIFont.systemFont(ofSize: 24, weight: .black)
+        playBadge.frame = CGRect(x: 22, y: 9, width: 38, height: 38)
         playButton.addSubview(playBadge)
 
         card.frame = CGRect(x: 396, y: 56, width: w - 420, height: h - 112)
@@ -1824,7 +1829,7 @@ final class ArcadePackViewController: UIViewController, UIScrollViewDelegate, Ar
         let p = ArcadePad.shared
         if p.connected {
             // 첫 화면과 같게: 시작 알약 안 검은 원 「A」, 안내 줄은 흰 단추 표시(12/8 대표 「팩 구경하는 화면에서는 또 시작의 A가 그냥 글씨만 있어」)
-            playButton.setTitle("     시작", for: .normal)
+            playButton.setTitle("      시작", for: .normal)
             playBadge.text = p.name("a")
             playBadge.isHidden = false
             hint.isHidden = true
@@ -2124,12 +2129,14 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         HIDProbe.add("BLE 연결 시도 「\(p.name ?? "-")」")
     }
 
+    var padID: UUID?   // 블레이드 패드(8655 신호를 보내는 기기)
     func centralManager(_ c: CBCentralManager, didConnect p: CBPeripheral) {
         HIDProbe.add("BLE 연결됨 「\(p.name ?? "-")」 → 칸 찾기")
         p.discoverServices(nil)
     }
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         HIDProbe.add("BLE 끊김 「\(p.name ?? "-")」 → 다시 붙기")
+        if p.identifier == padID, BLEPad.shared.linked { BLEPad.shared.linked = false; ArcadePad.shared.onChange?() }
         c.connect(p, options: nil)
     }
     func centralManager(_ c: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
@@ -2156,7 +2163,10 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
-        if ch.uuid.uuidString == "8655", let v = ch.value { BLEPad.shared.feed(v) }
+        if ch.uuid.uuidString == "8655", let v = ch.value {
+            if !BLEPad.shared.linked { BLEPad.shared.linked = true; padID = p.identifier; ArcadePad.shared.onChange?() }
+            BLEPad.shared.feed(v)
+        }
         guard HIDProbe.view != nil else { return }   // 시험 화면이 열렸을 때만 기록
         let hex = (ch.value ?? Data()).prefix(40).map { String(format: "%02X", $0) }.joined(separator: " ")
         raw.append("\(stamp()) [\(label)] \(ch.uuid.uuidString) \(hex)")
@@ -2240,6 +2250,8 @@ final class BLEPad {
     }
 
     var active: Bool { return Date().timeIntervalSince(lastPacket) < 2 }
+    // 패드가 블루투스로 붙어 있는 동안(가만히 두면 신호를 안 보내도) 「패드 있음」 — 12/9 대표 「시작 앞에 동그라미 A 어디가고 플레이버튼」
+    var linked = false
 
     func tick() {
         if !active && !held.isEmpty { apply([]) }
@@ -2252,9 +2264,11 @@ final class BLEPad {
         // 게임 중에는 화면이 저절로 어두워지거나 꺼지지 않게 한다(12/8 대표 「게임하는 도중에 어두워지던데」)
         let inGame = BLEPad.emulatorVC() != nil
         ArcadeCover.check(inGame: inGame)
-        if UIApplication.shared.isIdleTimerDisabled != inGame {
-            UIApplication.shared.isIdleTimerDisabled = inGame
-            HIDProbe.add(inGame ? "게임 중 화면 꺼짐 막음" : "화면 꺼짐 원래대로")
+        // 12/9 대표 「게임 할 때 뿐 아니라 덱이 돌아갈때는 화면이 어두워지지 않게」 → 앱이 앞에 떠 있는 동안은 늘 막는다(설치 중 무선 끊김도 줄임)
+        let keepOn = UIApplication.shared.applicationState == .active
+        if UIApplication.shared.isIdleTimerDisabled != keepOn {
+            UIApplication.shared.isIdleTimerDisabled = keepOn
+            HIDProbe.add(keepOn ? "앱 화면 꺼짐 막음" : "화면 꺼짐 원래대로")
         }
     }
 
@@ -2298,6 +2312,16 @@ final class BLEPad {
         if [2, 3, 4].contains(hat) { now.insert("right") }
         if [4, 5, 6].contains(hat) { now.insert("down") }
         if [6, 7, 8].contains(hat) { now.insert("left") }
+        // 스틱(12/9): 왼쪽 = 십자처럼, 오른쪽 = 오락실 확대·돌리기(rup·rdown·rleft·rright)
+        for i in 0..<4 { _ = decodeStick(k, i, ((Int(b[i + 2]) - Int(ref[i])) % 256 + 256) % 256) }
+        let names = [("left", "right"), ("up", "down"), ("rleft", "rright"), ("rup", "rdown")]
+        for i in 0..<4 {
+            let v = stickVal[i], (neg, pos) = names[i]
+            let was = stickOn[i]
+            let on = v <= -64 ? -1 : (v >= 64 ? 1 : (abs(v) < 40 ? 0 : was))   // 40~64 사이는 앞 상태 유지(떨림 막기)
+            stickOn[i] = on
+            if on < 0 { now.insert(neg) } else if on > 0 { now.insert(pos) }
+        }
         apply(now)
         saveLearned()
     }
@@ -2346,6 +2370,7 @@ final class BLEPad {
         for (k, v) in (ud.dictionary(forKey: "arcade.blepad.dmask3") as? [String: Int]) ?? [:] { if let kk = UInt32(k, radix: 16) { dmask[kk] = UInt16(v & 0xFFFF) } }
         for (k, v) in (ud.dictionary(forKey: "arcade.blepad.bsign3") as? [String: Int]) ?? [:] { if let kk = UInt64(k, radix: 16) { bsign[kk] = (UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)) } }
         HIDProbe.add("패드 풀이표: 십자 \(dmask.count)칸 · 단추 \(bsign.count)칸 (판 \(BLEPad.learnVersion))")
+        loadStick()
     }
 
     // 익힌 값 저장: 15초에 한 번 넘지 않게(앱이 뒤로 갈 때는 바로)
@@ -2369,6 +2394,7 @@ final class BLEPad {
     func resetDecode() {
         restCandidate = [:]; neutralSince = nil
         hatCands = nil; hatLast = 0; hatZeros = 0; hatSeg = []; hatSure = -1
+        stickVal = [0, 0, 0, 0]; stickZeros = [0, 0, 0, 0]; stickOn = [0, 0, 0, 0]
         btnCands = [:]; btnLast = [:]; btnZeros = [:]; btnSeg = [:]; btnSure = [:]
     }
 
@@ -2390,6 +2416,60 @@ final class BLEPad {
             if nm != 0 && nm != ms { dmask[k] = nm; learnDirty = true }
         }
     }
+
+    // 스틱(12/9 기록 3번 확인): 값 = 가만히 값 + (x XOR a) − a, x = 스틱값 XOR 0x80(가운데 0, ←·↑ 끝 −128, →·↓ 끝 +127).
+    // ←·↑ 끝은 a 와 상관없이 늘 +128 차이로 온다. →·↓ 끝값으로 칸마다 a(아래 7비트 — 맨 윗비트는 결과에 영향 없음)를 「스틱 보정」 때 익힌다.
+    // 같은 칸 a 는 연결이 바뀌어도 같았다(12/7 23:26 판과 12/8 16:34 판 겹친 29칸 중 28칸 일치).
+    var stickA: [UInt64: (UInt64, UInt64)] = [:]
+    var stickVotes: [UInt64: [UInt16]] = [:]
+    var calibStickAxes = Set<Int>()
+    var stickVal = [0, 0, 0, 0], stickZeros = [0, 0, 0, 0], stickOn = [0, 0, 0, 0]
+    static func sx(_ d: Int, _ a: Int) -> Int { let x = ((d + a) & 0xFF) ^ a; return x > 127 ? x - 256 : x }
+    static func has(_ m: (UInt64, UInt64), _ a: Int) -> Bool { return a < 64 ? (m.0 >> UInt64(a)) & 1 == 1 : (m.1 >> UInt64(a - 64)) & 1 == 1 }
+    func decodeStick(_ k: UInt32, _ i: Int, _ d: Int) -> Int {
+        // 누르는 중에도 「가만히」 꾸러미가 섞여 온다 → 3개 연속일 때만 가운데로
+        if d == 0 { stickZeros[i] += 1; if stickZeros[i] >= BLEPad.releaseZeros { stickVal[i] = 0 }; return stickVal[i] }
+        stickZeros[i] = 0
+        let sk = BLEPad.bkey(k, i + 2)
+        if calibStickAxes.contains(i) {
+            var v = stickVotes[sk] ?? [UInt16](repeating: 0, count: 129)
+            for a in 0..<128 where BLEPad.sx(d, a) >= 96 { v[a] += 1 }
+            v[128] += 1
+            stickVotes[sk] = v
+            stickVal[i] = 127
+            return 127
+        }
+        if let m = stickA[sk] {
+            var xs: [Int] = []
+            for a in 0..<128 where BLEPad.has(m, a) { xs.append(BLEPad.sx(d, a)) }
+            if !xs.isEmpty { xs.sort(); stickVal[i] = xs[xs.count / 2]; return stickVal[i] }
+        }
+        return stickVal[i]   // 표에 없는 칸: 짐작하지 않고 앞 값 유지(끝 ←와 →가 같은 값으로 보일 수 있음 — 맥 시험에서 반대로 읽힘)
+    }
+    // 보정 한 단계가 끝나면: 칸마다 가장 많이 맞은 a 들만 남기고, 앞에 익힌 것과 겹치면 겹친 것만
+    func finishStickCalib() {
+        for (sk, v) in stickVotes {
+            let mx = v[0..<128].max() ?? 0
+            guard mx > 0 else { continue }
+            let need = max(1, Int(mx) - Int(mx) / 5)
+            var m: (UInt64, UInt64) = (0, 0)
+            for a in 0..<128 where Int(v[a]) >= need { if a < 64 { m.0 |= 1 << UInt64(a) } else { m.1 |= 1 << UInt64(a - 64) } }
+            if let o = stickA[sk], (o.0 & m.0) | (o.1 & m.1) != 0 { m = (o.0 & m.0, o.1 & m.1) }
+            stickA[sk] = m
+        }
+        stickVotes = [:]
+        var out: [String: String] = [:]
+        for (k, m) in stickA { out[String(k, radix: 16)] = String(format: "%016llx%016llx", m.0, m.1) }
+        UserDefaults.standard.set(out, forKey: "arcade.blepad.stick1")
+    }
+    func loadStick() {
+        for (k, v) in (UserDefaults.standard.dictionary(forKey: "arcade.blepad.stick1") as? [String: String]) ?? [:] {
+            guard let kk = UInt64(k, radix: 16), v.count == 32, let a = UInt64(v.prefix(16), radix: 16), let b = UInt64(v.suffix(16), radix: 16) else { continue }
+            stickA[kk] = (a, b)
+        }
+        HIDProbe.add("스틱 표: \(stickA.count)칸")
+    }
+    func stickSlots(_ i: Int) -> Int { return stickA.keys.filter { Int($0 & 0xFF) == i + 2 }.count + stickVotes.keys.filter { Int($0 & 0xFF) == i + 2 && stickA[$0] == nil }.count }
 
     // 십자 보정(12/8): 안내가 「이 방향을 누르고 계세요」일 때 정답을 알고 있으니, 오는 꾸러미마다 그 칸의 a 를 바로 정한다.
     // ← (7) 은 a 의 아래 세 비트, ↖ (8) 은 넷째 비트를 알려 준다. 표에 없는 칸 때문에 짧게 누를 때 방향을 못 가리던 문제(톡톡 누름) 해결용.
@@ -2780,6 +2860,37 @@ final class ArcadeHIDTestViewController: UIViewController {
         }
     }
 
+    // 스틱 보정(12/9): 두 스틱을 함께 → 끝까지 90초, ↓ 끝까지 90초. ←·↑ 는 보정 없이 풀린다.
+    func runStickCalib() {
+        stepTimer?.invalidate()
+        let plan: [(String, Set<Int>, Int)] = [("아무것도 누르지 마세요", [], 3), ("두 스틱을 모두 → (오른쪽) 끝까지 밀고 계세요", [0, 2], 90), ("놓으세요", [], 3),
+                                              ("두 스틱을 모두 ↓ (아래) 끝까지 밀고 계세요", [1, 3], 90), ("놓으세요", [], 3)]
+        var idx = -1, left = 0
+        let pad = BLEPad.shared
+        func step() {
+            if idx >= 0 && !plan[idx].1.isEmpty { pad.calibStickAxes = []; pad.finishStickCalib() }
+            idx += 1
+            guard idx < plan.count else {
+                BLEProbe.shared.mark("끝 — 스틱 보정 저장")
+                guide.text = "끝 — 스틱 표 \(pad.stickA.count)칸 저장했습니다"; guide.textColor = .white
+                stepTimer?.invalidate(); return
+            }
+            left = plan[idx].2
+            pad.calibStickAxes = plan[idx].1
+            BLEProbe.shared.mark(plan[idx].0 + (plan[idx].1.isEmpty ? "" : " (스틱 보정)"))
+        }
+        step()
+        stepTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            if left <= 0 { step() } else { left -= 1 }
+            guard idx < plan.count else { return }
+            let ax = Array(plan[idx].1).sorted()
+            let cnt = ax.isEmpty ? "" : "  · 왼쪽 \(pad.stickSlots(ax[0]))칸 · 오른쪽 \(pad.stickSlots(ax[1]))칸"
+            self.guide.text = plan[idx].0 + "  · \(left)초" + cnt
+            self.guide.textColor = plan[idx].1.isEmpty ? .white : ArcadeLayout.green
+        }
+    }
+
     func runGuide() {
         let keys = ["A", "B", "X", "Y", "십자 ↑", "십자 ↓", "십자 ←", "십자 →", "십자 ↗", "십자 ↘", "십자 ↙", "십자 ↖", "L", "R", "L4(뒤 왼쪽)", "R4(뒤 오른쪽)", "B+R 같이", "B+십자 → 같이", "ZL(L2)", "ZR(R2)", "+", "−",
                     "왼쪽 스틱 ↑", "왼쪽 스틱 ↓", "왼쪽 스틱 ←", "왼쪽 스틱 →", "왼쪽 스틱 누르기(L3)",
@@ -2832,12 +2943,12 @@ final class ArcadeHIDTestViewController: UIViewController {
         view.addSubview(guide)
         HIDProbe.view = text
         BLEPad.shared.onState = { [weak self] st in self?.guide.text = st; self?.guide.textColor = ArcadeLayout.gold }
-        let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장", "BLE 찾기", "단추 안내 시작", "십자 보정(3분)"]
+        let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장", "BLE 찾기", "단추 안내 시작", "십자 보정(3분)", "스틱 보정(3분)"]
         for (i, t) in titles.enumerated() {
             let b = UIButton(type: .system)
-            b.frame = CGRect(x: 6 + CGFloat(i) * 145, y: 16, width: 139, height: 44)
+            b.frame = CGRect(x: 6 + CGFloat(i) * 127, y: 16, width: 122, height: 44)
             b.setTitle(t, for: .normal)
-            b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18)
+            b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 16)
             b.backgroundColor = UIColor(white: 0.2, alpha: 1)
             b.layer.cornerRadius = 10
             b.tag = i
@@ -2854,10 +2965,11 @@ final class ArcadeHIDTestViewController: UIViewController {
 
     @objc func tap(_ b: UIButton) {
         switch b.tag {
-        case 0: stepTimer?.invalidate(); BLEPad.shared.calibHat = 0; BLEPad.shared.saveLearned(force: true); BLEProbe.shared.flush(force: true); HIDProbe.scan(false); BLEProbe.shared.stop(); HIDProbe.save(); HIDProbe.view = nil; dismiss(animated: true, completion: nil)
+        case 0: stepTimer?.invalidate(); BLEPad.shared.calibHat = 0; if !BLEPad.shared.calibStickAxes.isEmpty { BLEPad.shared.calibStickAxes = []; BLEPad.shared.finishStickCalib() }; BLEPad.shared.saveLearned(force: true); BLEProbe.shared.flush(force: true); HIDProbe.scan(false); BLEProbe.shared.stop(); HIDProbe.save(); HIDProbe.view = nil; dismiss(animated: true, completion: nil)
         case 4: BLEProbe.shared.start()
         case 5: runGuide()
         case 6: runHatCalib()
+        case 7: runStickCalib()
         case 1: HIDProbe.scan(true)
         case 2: HIDProbe.scan(false)
         case 3: HIDProbe.save(); BLEProbe.shared.flush(force: true); HIDProbe.add("저장함: Documents/hid_log.txt · ble_raw.txt")
