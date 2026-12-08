@@ -718,8 +718,9 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         logoView.image = ArcadeStore.thumb(store.url(e.images["logo"]), maxPixel: 620)
         let sysBG: String? = tabs.indices.contains(tabIndex) ? tabs[tabIndex].sys?.images["bg"] : nil
         let hero = ArcadeStore.thumb(store.url(e.images["hero"] ?? sysBG), maxPixel: 2048)
+        let want = current
         let apply: (UIImage?) -> Void = { [weak self] img in
-            guard let self = self else { return }
+            guard let self = self, self.current == want else { return }   // 늦게 온 앞 게임 그림은 버린다
             self.heroSize = img?.size ?? .zero
             self.layoutHero()
             if fade {
@@ -887,8 +888,9 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     func launch(_ e: ArcadeEntry, game: PVGame) {
-        guard let lib = library, !launching else { return }
+        guard let lib = library, !launching else { HIDProbe.add("팩 고름 무시(launching=\(launching), library=\(library != nil))"); return }
         launching = true
+        HIDProbe.add("팩 고름 「\(game.title)」")
         let sys: ArcadeSystem? = tabs.indices.contains(tabIndex) ? tabs[tabIndex].sys : nil
         let start: (UIView) -> Void = { [weak self] insert in
             guard let self = self else { return }
@@ -900,8 +902,12 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             insert.removeFromSuperview()
             self.sceneInsert = nil
             let g = game
-            HIDProbe.add("게임 시작 「\(g.title)」 \(g.systemIdentifier)")
-            self.dismiss(animated: false) {
+            HIDProbe.add("게임 시작 「\(g.title)」 \(g.systemIdentifier) · 오락실 띄움=\(self.presentingViewController != nil)")
+            var loaded = false
+            let go = {
+                guard !loaded else { return }
+                loaded = true
+                HIDProbe.add("에뮬 부르기 lib.load")
                 lib.load(g, sender: lib.view, core: nil, saveState: nil)
                 for t in [1.0, 4.0] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + t) {
@@ -912,6 +918,9 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
                     }
                 }
             }
+            // 닫기 완료 신호가 안 오는 경우가 있어(띄운 화면이 아니면) 0.8초 뒤에도 부른다
+            if self.presentingViewController != nil { self.dismiss(animated: false) { go() } } else { go() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { if !loaded { HIDProbe.add("닫기 완료 신호 없음 → 직접 부름"); go() } }
         }
         // 노트20판 장면(방 그림 + 실제 팩 사진)이 있으면 그것으로, 없으면 옛 짧은 연출
         if let sys = sys, let slot = ArcadeSlot.table[sys.id],
@@ -980,7 +989,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     func scrollViewDidScroll(_ s: UIScrollView) {
-        guard s === shelf, !entries.isEmpty else { return }
+        // 손으로 끌 때만 가운데 칸을 따라간다. 단추·탭으로 고른 뒤 굴러가는 동안 지나가는 칸을 고르면 앞·뒤 게임 그림이 번갈아 뜬다(12/8)
+        guard s === shelf, !entries.isEmpty, s.isTracking || s.isDragging || s.isDecelerating else { return }
         let i = centeredIndex()
         if i != current {
             current = i
@@ -1386,6 +1396,7 @@ final class ArcadeSceneInsertView: UIView {
     @objc func go() {
         guard !started, !finished else { return }
         started = true
+        HIDProbe.add("팩 꽂기 시작")
         if let lb = hintLabel { lb.text = hintB; lb.sizeToFit(); lb.frame.origin.y = bounds.height - 10 * min(bounds.height / 420, bounds.width / 900) - lb.frame.height }
         t0 = CACurrentMediaTime()
         link = CADisplayLink(target: self, selector: #selector(tick))
@@ -1410,6 +1421,7 @@ final class ArcadeSceneInsertView: UIView {
         guard !finished else { return }
         finished = true
         link?.invalidate(); link = nil
+        HIDProbe.add(cancelled ? "팩 꽂기 취소" : "팩 꽂기 끝 → 게임 띄우기")
         if cancelled { onCancel?() } else { onDone?() }
     }
 
@@ -1800,6 +1812,7 @@ enum HIDProbe {
     static var manager: UnsafeMutableRawPointer?
     static var btManager: NSObject?
     static var lastWrite = Date.distantPast
+    static var savePending = false
 
     static var file: URL { return PVEmulatorConfiguration.documentsPath.appendingPathComponent("hid_log.txt") }
 
@@ -1813,6 +1826,10 @@ enum HIDProbe {
             view?.text = log.suffix(400).joined(separator: "\n")
             if let v = view { v.scrollRangeToVisible(NSRange(location: max(v.text.utf16.count - 1, 0), length: 1)) }
             if Date().timeIntervalSince(lastWrite) > 1 { save() }
+            else if !savePending {   // 1초 안에 또 온 줄도 잃지 않게 조금 뒤 한 번 더 저장
+                savePending = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { savePending = false; save() }
+            }
         }
     }
     static func save() {
@@ -2197,6 +2214,7 @@ final class BLEPad {
         for n in down { emit(n, true) }
         for n in up { emit(n, false) }
         let raw = lastRaw.map { String(format: "%02X", $0) }.joined(separator: " ")
+        if HIDProbe.view == nil { HIDProbe.add("패드 누름: " + (held.isEmpty ? "없음" : held.sorted().joined(separator: " ")) + " [" + raw + "]") }
         onState?("누름: " + (held.isEmpty ? "없음" : held.sorted().joined(separator: " ")) + "   [" + raw + "]")
     }
 
