@@ -904,6 +904,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             let g = game
             HIDProbe.add("게임 시작 「\(g.title)」 \(g.systemIdentifier) · 오락실 띄움=\(self.presentingViewController != nil)")
             var loaded = false
+            ArcadeShown.holdUntil = Date().addingTimeInterval(5)
             let go = {
                 guard !loaded else { return }
                 loaded = true
@@ -1166,6 +1167,8 @@ final class ArcadeSceneInsertView: UIView {
     private let thickLayer = CAShapeLayer()
     private let cartLayer = CALayer()
     private var cartFront: CGImage?, cartBack: CGImage?
+    private var cartRaw: CGImage?                       // 원색 팩(오른쪽에 크게 볼 때). 꽂으러 날아가는 동안 방 톤(cartFront)으로 바뀐다(12/8 대표)
+    private let cartTintLayer = CALayer()
     private var cartSize = CGSize(width: 100, height: 59)
 
     // 장면 자리(화면 점 단위)
@@ -1247,6 +1250,7 @@ final class ArcadeSceneInsertView: UIView {
         if let c = ArcadeTint.apply(cart, sat: slot.cartSat, mul: (0.78 * gk, 0.75 * gk, 0.66 * gk), add: (34 * gk, 30 * gk, 26 * gk)), let cg = c.cgImage {
             cartFront = cg
             cartSize = c.size
+            cartRaw = cart?.cgImage ?? cg
         } else {                                                // 실제 팩 사진이 없으면 노트20처럼 회색 둥근 판
             cartFront = ArcadeTint.draw(cartSize) { c in
                 c.setFillColor(UIColor(red: 70 / 255, green: 70 / 255, blue: 76 / 255, alpha: 1).cgColor)
@@ -1264,7 +1268,11 @@ final class ArcadeSceneInsertView: UIView {
                 c.fill(CGRect(x: s.width * 0.06, y: s.height * 0.02, width: s.width * 0.88, height: s.height * 0.015))
             }?.cgImage
         }
-        cartLayer.contents = cartFront
+        cartLayer.contents = cartRaw ?? cartFront
+        cartTintLayer.frame = CGRect(origin: .zero, size: cartSize)
+        cartTintLayer.contents = cartFront
+        cartTintLayer.opacity = 0
+        cartLayer.addSublayer(cartTintLayer)
         cartLayer.anchorPoint = .zero
         cartLayer.position = .zero
         cartLayer.bounds = CGRect(origin: .zero, size: cartSize)
@@ -1485,7 +1493,11 @@ final class ArcadeSceneInsertView: UIView {
             let fl = max(0, min(1, (min(1, CGFloat(el / DOWN)) - 0.52) / 0.16))
             fsx = cos(.pi * fl)
         }
-        cartLayer.contents = fsx >= 0 ? cartFront : (cartBack ?? cartFront)
+        // 원색 → 방 톤: 바닥(오른쪽 칸)에서 들어 올려 날아가는 동안 서서히
+        let tk = ArcadeSceneInsertView.ease(CGFloat((el / ArcadeSceneInsertView.DOWN - 0.03) / 0.59))
+        cartLayer.contents = fsx >= 0 ? (cartRaw ?? cartFront) : (cartBack ?? cartFront)
+        cartTintLayer.contents = fsx >= 0 ? cartFront : (cartBack ?? cartFront)
+        cartTintLayer.opacity = Float(tk)
         let ax = max(0.05, abs(fsx))
         let crTop = top, crH = cartH * cartScY
         var q: [CGPoint]
@@ -2157,7 +2169,10 @@ final class BLEPad {
         for i in 0..<9 { p[i] = b[i + 2] ^ ref[i] }
         lastRaw = p
         var now = Set<String>()
-        let b8 = p[6], b9 = p[7]
+        // 단추 칸(8·9번 바이트)은 XOR 가 아니라 가만히 값에서 단추 값만큼 오르거나 내린다(칸마다 방향이 다름).
+        // XOR 로 풀면 A 가 A+B, Y 가 Y+X 처럼 읽혀 단추가 엉뚱하게 먹었다(12/8 안내 기록 A·B·X·Y·ZL·ZR·− 모두 ±값 하나로 확인)
+        func signedDiff(_ c: UInt8, _ r: UInt8) -> UInt8 { var v = Int(c &- r); if v > 127 { v -= 256 }; return UInt8(min(255, abs(v))) }
+        let b8 = signedDiff(b[8], ref[6]), b9 = signedDiff(b[9], ref[7])
         if b8 & 0x01 != 0 { now.insert("A") }
         if b8 & 0x02 != 0 { now.insert("B") }
         if b8 & 0x08 != 0 { now.insert("X") }
@@ -2540,6 +2555,8 @@ extension PVGameLibraryViewController {
     // 라이브러리 화면이 보일 때마다(앱 시작·게임 끝) 오락실을 다시 띄운다. 「☰」로 원래 화면에 간 뒤엔 띄우지 않는다.
     @objc func presentArcadeIfNeeded() {
         guard presentedViewController == nil, !ArcadeShown.original else { return }
+        // 게임을 띄우려고 오락실을 닫은 직후엔 다시 띄우지 않는다(이게 에뮬 화면을 막아 선택 화면으로 돌아오던 원인, 12/8)
+        if Date() < ArcadeShown.holdUntil { HIDProbe.add("오락실 다시 띄우기 보류(게임 띄우는 중)"); return }
         let vc = ArcadeViewController()
         vc.library = self
         vc.modalPresentationStyle = .fullScreen
@@ -2562,7 +2579,7 @@ extension PVGameLibraryViewController {
     }
 }
 
-enum ArcadeShown { static var original = false }
+enum ArcadeShown { static var original = false; static var holdUntil = Date.distantPast }
 
 // 즐겨찾기(게임 md5 로 기억) — 노트20과 같게 홈 두 번째 버튼·Y·「즐겨찾기만」(B)
 enum ArcadeFavs {
