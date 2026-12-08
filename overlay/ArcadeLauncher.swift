@@ -2526,6 +2526,7 @@ final class BLEPad {
         if HIDProbe.view != nil { return }   // 시험 화면에서는 단추를 보내지 않는다(+ 가 화면을 닫던 것)
         if down, let t = ArcadePad.shared.target, let pb = BLEPad.arcadeMap[n] { t.pad(pb); return }
         if ArcadePad.shared.target != nil { return }
+        if hotkey(n, down) { return }
         guard let vc = BLEPad.findControllerVC() else { return }
         let props = BLEPad.props(vc)
         switch n {
@@ -2549,8 +2550,7 @@ final class BLEPad {
             case ("R3", true): ss.pressR3(forPlayer: 0)
             default: ss.releaseR3(forPlayer: 0)
             }
-            // + 와 − 를 같이 누르면 에뮬 메뉴(저장·불러오기·나가기)
-            if down && held.contains("+") && held.contains("-") { BLEPad.pressMenu(vc) }
+
         default:
             guard let bd = vc as? JSButtonDelegate else { return }
             if down {
@@ -2577,6 +2577,72 @@ final class BLEPad {
         return out
     }
 
+    // 노트20 레트로아크와 같은 단축키(12/8 모딩 세션 회신, retroarch.cfg 11/26 사본 기준)
+    //   − (셀렉트) 를 누른 채: R 저장 · L 불러오기 · ZR 누르는 동안 빨리(500%) · A 슬롯 − · Y 슬롯 + · ZL 되감기(Provenance 에 없음 → 안내만)
+    //   + 와 − 같이 = 게임 끝내기(자동 저장하고 나감) · − 누른 채 X = Provenance 메뉴(노트20엔 없음, 가상 패드를 숨겨 메뉴 단추가 안 보이므로)
+    //   슬롯: Provenance 는 번호 칸이 없고 저장이 쌓이므로, 슬롯 n = 최근 손으로 한 저장 중 n 번째(1 = 가장 최근)
+    var consumed = Set<String>()
+    var saveSlot = 1
+    static func emulatorVC() -> PVEmulatorViewController? {
+        func walk(_ v: UIViewController?) -> PVEmulatorViewController? {
+            guard let v = v else { return nil }
+            if let e = v as? PVEmulatorViewController { return e }
+            for c in v.children { if let f = walk(c) { return f } }
+            return walk(v.presentedViewController)
+        }
+        return walk(UIApplication.shared.keyWindow?.rootViewController)
+    }
+    func manualStates(_ e: PVEmulatorViewController) -> [PVSaveState] {
+        let all = Array(e.game.saveStates.sorted(byKeyPath: "date", ascending: false))
+        let manual = all.filter { !$0.isAutosave }
+        return manual.isEmpty ? all : manual
+    }
+    func hotkey(_ n: String, _ down: Bool) -> Bool {
+        if !down, consumed.remove(n) != nil {
+            if n == "ZR", let e = BLEPad.emulatorVC() { e.core.gameSpeed = .normal; BLEPad.toast(e, "보통 속도") }
+            return true
+        }
+        guard down, let e = BLEPad.emulatorVC() else { return false }
+        let sel = held.contains("-") && n != "-"
+        if n == "+" && held.contains("-") || n == "-" && held.contains("+") {
+            consumed.insert(n)
+            BLEPad.toast(e, "게임을 끝냅니다")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { e.quit(optionallySave: true) }
+            return true
+        }
+        guard sel else { return false }
+        consumed.insert(n)
+        switch n {
+        case "R":
+            e.createNewSaveState(auto: false, screenshot: nil) { r in
+                DispatchQueue.main.async { if case .success = r { self.saveSlot = 1; BLEPad.toast(e, "저장했습니다 (슬롯 1)") } else { BLEPad.toast(e, "저장 못 함") } }
+            }
+        case "L":
+            let st = manualStates(e)
+            if saveSlot <= st.count { e.loadSaveState(st[saveSlot - 1]); BLEPad.toast(e, "슬롯 \(saveSlot) 불러옴") }
+            else { BLEPad.toast(e, "슬롯 \(saveSlot) 비어 있음") }
+        case "ZR": e.core.gameSpeed = GameSpeed(rawValue: 2) ?? .normal; BLEPad.toast(e, "빨리 감기 ▶▶")
+        case "ZL": BLEPad.toast(e, "되감기는 이 에뮬에 없습니다")
+        case "A": saveSlot = max(1, saveSlot - 1); BLEPad.toast(e, "저장 슬롯 \(saveSlot)")
+        case "Y": saveSlot = min(9, saveSlot + 1); BLEPad.toast(e, "저장 슬롯 \(saveSlot)")
+        case "X": BLEPad.pressMenu(e)
+        default: consumed.remove(n); return false
+        }
+        return true
+    }
+    static func toast(_ e: UIViewController, _ t: String) {
+        let l = UILabel()
+        l.text = "  " + t + "  "
+        l.font = UIFont.boldSystemFont(ofSize: 20)
+        l.textColor = .white
+        l.backgroundColor = UIColor(white: 0, alpha: 0.7)
+        l.layer.cornerRadius = 10
+        l.clipsToBounds = true
+        l.sizeToFit()
+        l.center = CGPoint(x: e.view.bounds.midX, y: 40)
+        e.view.addSubview(l)
+        UIView.animate(withDuration: 0.4, delay: 1.2, options: [], animations: { l.alpha = 0 }, completion: { _ in l.removeFromSuperview() })
+    }
     static func findControllerVC() -> UIViewController? {
         func walk(_ v: UIViewController?) -> UIViewController? {
             guard let v = v else { return nil }
