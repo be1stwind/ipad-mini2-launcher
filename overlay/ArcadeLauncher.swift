@@ -908,14 +908,35 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             let go = {
                 guard !loaded else { return }
                 loaded = true
+                // 코어가 여럿이면 프로비넌스가 「Multiple cores found」 고르기 창을 띄워 게임이 안 뜬다 → 미리 골라 넘긴다(12/8)
+                var core: PVCore? = nil
+                if let sys = g.system {
+                    let cores = Array(sys.cores.filter { !$0.disabled })
+                    if let pref = g.userPreferredCoreID ?? sys.userPreferredCoreID { core = cores.first { $0.identifier == pref } }
+                    if core == nil { core = cores.first }
+                    HIDProbe.add("코어 " + cores.map { $0.projectName }.joined(separator: ", ") + " → " + (core?.projectName ?? "없음"))
+                }
                 HIDProbe.add("에뮬 부르기 lib.load")
-                lib.load(g, sender: lib.view, core: nil, saveState: nil)
+                lib.load(g, sender: lib.view, core: core, saveState: nil)
                 for t in [1.0, 4.0] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + t) {
                         var v: UIViewController? = UIApplication.shared.keyWindow?.rootViewController
                         var chain: [String] = []
-                        while let c = v { chain.append(String(describing: type(of: c))); v = c.presentedViewController }
+                        var top: UIViewController?
+                        while let c = v { chain.append(String(describing: type(of: c))); top = c; v = c.presentedViewController }
                         HIDProbe.add("시작 \(Int(t))초 뒤 화면: " + chain.joined(separator: " > "))
+                        // 알림 창이면 그 글을 적는다(어떤 오류인지)
+                        if let tv = top, String(describing: type(of: tv)).contains("Alert") {
+                            var texts: [String] = []
+                            func walk(_ x: UIView) {
+                                if let l = x as? UILabel, let tx = l.text, !tx.isEmpty { texts.append(tx) }
+                                if let b = x as? UIButton, let tx = b.title(for: .normal), !tx.isEmpty { texts.append("[\(tx)]") }
+                                x.subviews.forEach(walk)
+                            }
+                            walk(tv.view)
+                            if let a = tv as? UIAlertController { texts.insert((a.title ?? "-") + " / " + (a.message ?? "-") + " / " + a.actions.compactMap { $0.title }.joined(separator: ","), at: 0) }
+                            HIDProbe.add("알림 창 글: " + texts.joined(separator: " | "))
+                        }
                     }
                 }
             }
@@ -1497,7 +1518,7 @@ final class ArcadeSceneInsertView: UIView {
         let tk = ArcadeSceneInsertView.ease(CGFloat((el / ArcadeSceneInsertView.DOWN - 0.03) / 0.59))
         cartLayer.contents = fsx >= 0 ? (cartRaw ?? cartFront) : (cartBack ?? cartFront)
         cartTintLayer.contents = fsx >= 0 ? cartFront : (cartBack ?? cartFront)
-        cartTintLayer.opacity = Float(tk)
+        cartTintLayer.opacity = Float(tk * 0.45)     // 끝까지 다 덮으면 너무 탁하다(12/8 대표) → 절반 아래로만
         let ax = max(0.05, abs(fsx))
         let crTop = top, crH = cartH * cartScY
         var q: [CGPoint]
