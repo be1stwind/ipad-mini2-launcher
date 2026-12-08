@@ -2232,6 +2232,12 @@ final class BLEPad {
             if vc.view.isHidden != hide { vc.view.isHidden = hide; HIDProbe.add(hide ? "게임 화면 가상 패드 숨김(패드 붙음)" : "게임 화면 가상 패드 보임(패드 끊김)") }
         }
         if active != wasActive { wasActive = active; ArcadePad.shared.onChange?() }
+        // 게임 중에는 화면이 저절로 어두워지거나 꺼지지 않게 한다(12/8 대표 「게임하는 도중에 어두워지던데」)
+        let inGame = BLEPad.emulatorVC() != nil
+        if UIApplication.shared.isIdleTimerDisabled != inGame {
+            UIApplication.shared.isIdleTimerDisabled = inGame
+            HIDProbe.add(inGame ? "게임 중 화면 꺼짐 막음" : "화면 꺼짐 원래대로")
+        }
     }
 
     func feed(_ data: Data) {
