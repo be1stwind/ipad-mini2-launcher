@@ -2367,7 +2367,25 @@ final class BLEPad {
         }
     }
 
+    // 십자 보정(12/8): 안내가 「이 방향을 누르고 계세요」일 때 정답을 알고 있으니, 오는 꾸러미마다 그 칸의 a 를 바로 정한다.
+    // ← (7) 은 a 의 아래 세 비트, ↖ (8) 은 넷째 비트를 알려 준다. 표에 없는 칸 때문에 짧게 누를 때 방향을 못 가리던 문제(톡톡 누름) 해결용.
+    var calibHat = 0
+    func calibrate(_ k: UInt32, _ d: Int) {
+        var nm: UInt16 = 0
+        for m in 0..<16 where BLEPad.hatOf(d, m) == calibHat { nm |= 1 << m }
+        guard nm != 0 else { return }
+        let ms = dmask[k] ?? 0xFFFF
+        let nw = ms & nm != 0 ? ms & nm : nm
+        if nw != dmask[k] { dmask[k] = nw; learnDirty = true }
+    }
+    // 아래 세 비트가 정해진 칸 수(↖ 말고는 이것만 알면 방향이 하나로 나온다)
+    func knownHatSlots() -> Int {
+        var n = 0
+        for (_, m) in dmask { var lo = Set<Int>(); for b in 0..<16 where m & (1 << b) != 0 { lo.insert(b & 7) }; if lo.count == 1 { n += 1 } }
+        return n
+    }
     func decodeHat(_ k: UInt32, _ d: Int) -> Int {
+        if calibHat != 0 && d != 0 { calibrate(k, d) }
         if d == 0 {
             hatZeros += 1
             // 누르는 중에도 「안 누름」 꾸러미가 섞여 온다(12/8 기록: Y 는 2개 연속까지) → 3개 연속(약 90ms)일 때만 뗌
@@ -2636,6 +2654,33 @@ final class ArcadeHIDTestViewController: UIViewController {
     var steps: [String] = []
     var stepTimer: Timer?
 
+    // 십자 보정: ← 2분, ↖ 1분. 누르고 있는 동안 남은 시간과 「알아낸 칸 수」를 보여 준다.
+    func runHatCalib() {
+        stepTimer?.invalidate()
+        let plan: [(String, Int, Int)] = [("아무것도 누르지 마세요", 0, 3), ("십자 ← 를 계속 누르고 계세요", 7, 120), ("놓으세요", 0, 3), ("십자 ↖ (왼쪽 위 대각선) 를 계속 누르고 계세요", 8, 60), ("놓으세요", 0, 3)]
+        var idx = -1, left = 0
+        let pad = BLEPad.shared
+        func step() {
+            idx += 1
+            guard idx < plan.count else {
+                pad.calibHat = 0; pad.saveLearned(force: true); BLEProbe.shared.mark("끝 — 십자 보정 저장")
+                guide.text = "끝 — 십자 표 \(pad.knownHatSlots())칸 저장했습니다"; guide.textColor = .white
+                stepTimer?.invalidate(); return
+            }
+            left = plan[idx].2
+            pad.calibHat = plan[idx].1
+            BLEProbe.shared.mark(plan[idx].0 + (plan[idx].1 != 0 ? " 누르고 계세요(보정)" : ""))
+        }
+        step()
+        stepTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            if left <= 0 { step() } else { left -= 1 }
+            guard idx < plan.count else { return }
+            self.guide.text = plan[idx].0 + "  · \(left)초 · 십자 표 \(pad.knownHatSlots())/1105칸"
+            self.guide.textColor = plan[idx].1 != 0 ? ArcadeLayout.green : .white
+        }
+    }
+
     func runGuide() {
         let keys = ["A", "B", "X", "Y", "십자 ↑", "십자 ↓", "십자 ←", "십자 →", "십자 ↗", "십자 ↘", "십자 ↙", "십자 ↖", "L", "R", "L4(뒤 왼쪽)", "R4(뒤 오른쪽)", "B+R 같이", "B+십자 → 같이", "ZL(L2)", "ZR(R2)", "+", "−",
                     "왼쪽 스틱 ↑", "왼쪽 스틱 ↓", "왼쪽 스틱 ←", "왼쪽 스틱 →", "왼쪽 스틱 누르기(L3)",
@@ -2688,10 +2733,10 @@ final class ArcadeHIDTestViewController: UIViewController {
         view.addSubview(guide)
         HIDProbe.view = text
         BLEPad.shared.onState = { [weak self] st in self?.guide.text = st; self?.guide.textColor = ArcadeLayout.gold }
-        let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장", "BLE 찾기", "단추 안내 시작"]
+        let titles = ["닫기", "숨은 기기 찾기", "찾기 멈춤", "저장", "BLE 찾기", "단추 안내 시작", "십자 보정(3분)"]
         for (i, t) in titles.enumerated() {
             let b = UIButton(type: .system)
-            b.frame = CGRect(x: 8 + CGFloat(i) * 168, y: 16, width: 160, height: 44)
+            b.frame = CGRect(x: 6 + CGFloat(i) * 145, y: 16, width: 139, height: 44)
             b.setTitle(t, for: .normal)
             b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 18)
             b.backgroundColor = UIColor(white: 0.2, alpha: 1)
@@ -2710,9 +2755,10 @@ final class ArcadeHIDTestViewController: UIViewController {
 
     @objc func tap(_ b: UIButton) {
         switch b.tag {
-        case 0: stepTimer?.invalidate(); BLEProbe.shared.flush(force: true); HIDProbe.scan(false); BLEProbe.shared.stop(); HIDProbe.save(); HIDProbe.view = nil; dismiss(animated: true, completion: nil)
+        case 0: stepTimer?.invalidate(); BLEPad.shared.calibHat = 0; BLEPad.shared.saveLearned(force: true); BLEProbe.shared.flush(force: true); HIDProbe.scan(false); BLEProbe.shared.stop(); HIDProbe.save(); HIDProbe.view = nil; dismiss(animated: true, completion: nil)
         case 4: BLEProbe.shared.start()
         case 5: runGuide()
+        case 6: runHatCalib()
         case 1: HIDProbe.scan(true)
         case 2: HIDProbe.scan(false)
         case 3: HIDProbe.save(); BLEProbe.shared.flush(force: true); HIDProbe.add("저장함: Documents/hid_log.txt · ble_raw.txt")
