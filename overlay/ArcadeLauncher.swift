@@ -293,6 +293,8 @@ final class ArcadePad {
 final class ArcadeCoverCell: UICollectionViewCell {
     let imageView = UIImageView()
     let label = UILabel()
+    // 3D 케이스 그림은 배경 없는 PNG → 회색 판·테두리 없이 그림만(노트20처럼), 고른 것은 은은한 흰 빛
+    var isCase = false { didSet { contentView.backgroundColor = isCase ? .clear : UIColor(white: 0.14, alpha: 1); contentView.clipsToBounds = !isCase } }
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.backgroundColor = UIColor(white: 0.14, alpha: 1)
@@ -313,8 +315,17 @@ final class ArcadeCoverCell: UICollectionViewCell {
         label.frame = contentView.bounds.insetBy(dx: 6, dy: 6)
     }
     func setChosen(_ on: Bool) {
-        contentView.layer.borderWidth = on ? 3 : 0
-        contentView.layer.borderColor = UIColor.white.cgColor
+        if isCase {
+            contentView.layer.borderWidth = 0
+            imageView.layer.shadowColor = UIColor.white.cgColor
+            imageView.layer.shadowRadius = 10
+            imageView.layer.shadowOffset = .zero
+            imageView.layer.shadowOpacity = on ? 0.55 : 0
+        } else {
+            imageView.layer.shadowOpacity = 0
+            contentView.layer.borderWidth = on ? 3 : 0
+            contentView.layer.borderColor = UIColor.white.cgColor
+        }
     }
 }
 
@@ -383,6 +394,9 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     let shelfShade = CAGradientLayer()
     let heroMask = CAGradientLayer()
     let hintLabel = UILabel()
+    let hintBar = ArcadeHintBar()
+    let lbBadge = ArcadeBadge(), rbBadge = ArcadeBadge()
+    let playBadge = ArcadeBadge()
     let emptyLabel = UILabel()
     let menuButton = UIButton(type: .custom)
     var shelf: UICollectionView!
@@ -494,6 +508,11 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         hintLabel.font = UIFont.systemFont(ofSize: 14)
         hintLabel.textColor = UIColor(white: 0.8, alpha: 1)
         view.addSubview(hintLabel)
+        view.addSubview(hintBar)
+        view.addSubview(lbBadge)
+        view.addSubview(rbBadge)
+        playBadge.dark = true
+        playButton.addSubview(playBadge)
         emptyLabel.text = "아직 게임이 없습니다.\n오른쪽 위 ☰ 를 눌러 원래 화면에서 게임을 넣어 주세요."
         emptyLabel.textColor = .white
         emptyLabel.font = UIFont.systemFont(ofSize: 20)
@@ -558,7 +577,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         bottomShade.frame = box
         CATransaction.commit()
         appLabel.frame = CGRect(x: 20, y: 7, width: 130, height: 30)
-        tabBar.frame = CGRect(x: 160, y: 5, width: w - 160 - 190, height: 34)
+        tabBar.frame = CGRect(x: 196, y: 5, width: w - 196 - 236, height: 34)
         countLabel.frame = CGRect(x: w - 190, y: 7, width: 135, height: 30)
         menuButton.frame = CGRect(x: w - 50, y: 3, width: 40, height: 38)
         let L = ArcadeLayout.textLeft
@@ -580,6 +599,9 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         shelf.frame = CGRect(x: 0, y: box.maxY + 4, width: w, height: ArcadeLayout.shelfHeight - ArcadeLayout.hintHeight - 4)
         shelf.contentInset = UIEdgeInsets(top: 0, left: w / 2 - ArcadeLayout.coverMinW / 2, bottom: 0, right: w / 2 - ArcadeLayout.coverMinW / 2)
         hintLabel.frame = CGRect(x: 20, y: h - ArcadeLayout.hintHeight, width: w - 40, height: ArcadeLayout.hintHeight - 4)
+        hintBar.frame = CGRect(x: 18, y: h - ArcadeLayout.hintHeight - 4, width: w - 36, height: ArcadeLayout.hintHeight)
+        hintBar.setNeedsLayout()
+        layoutTabBadges()
         emptyLabel.frame = view.bounds
     }
 
@@ -647,7 +669,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         emptyLabel.isHidden = !empty
         emptyLabel.text = favOnly ? "이 기종에는 즐겨찾기한 게임이 없습니다.\n「즐겨찾기」를 길게 누르거나 패드 \(ArcadePad.shared.name("b")) 로 전체 보기" : "아직 게임이 없습니다.\n오른쪽 위 ☰ 를 눌러 원래 화면에서 게임을 넣어 주세요."
         for v in [playButton, packButton, favButton, titleLabel, lineLabel, descLabel, logoView] as [UIView] { v.isHidden = empty }
-        hintLabel.isHidden = empty && !favOnly
+        hintLabel.isHidden = (empty && !favOnly) || ArcadePad.shared.connected
+        hintBar.isHidden = (empty && !favOnly) || !ArcadePad.shared.connected
         if current >= entries.count { current = 0 }
         coverCache.removeAllObjects()
         shelf.reloadData()
@@ -669,16 +692,39 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         let star = fav ? "★" : "☆"
         let only = favOnly ? "전체 보기" : "즐겨찾기만"
         if p.connected {
-            playButton.setTitle("\(p.name("a"))  시작", for: .normal)
+            // 노트20처럼: 시작 알약 안에 검은 원 「A」, 안내 줄은 흰 단추 표시 + 회색 글, 기종 줄 양끝에 L·R 단추(12/8 대표)
+            playButton.setTitle("     시작", for: .normal)
+            playBadge.text = p.name("a")
+            playBadge.isHidden = false
+            playBadge.frame = CGRect(x: 30, y: 9, width: 32, height: 32)
             favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("\(p.name("x"))  팩 구경", for: .normal)
-            hintLabel.text = "\(p.name("menu")) 메뉴 · ◀▶ 고르기\(groupHint(pad: true)) · \(p.name("y")) 즐겨찾기 · \(p.name("b")) \(only) · \(p.name("lb"))/\(p.name("rb")) 기종"
+            hintLabel.isHidden = true
+            hintBar.isHidden = entries.isEmpty && !favOnly
+            var items: [(String, String)] = [("◀▶", "고르기")]
+            if entries.indices.contains(current), entries[current].members.count > 1 { items.append(("▲", entries[current].groupKind == "disc" ? "디스크 고르기" : "판 고르기")) }
+            items += [(p.name("x"), "팩 구경"), (p.name("y"), "즐겨찾기"), (p.name("b"), only)]
+            hintBar.set(left: ("☰", "메뉴"), right: items)
+            lbBadge.text = p.name("lb"); rbBadge.text = p.name("rb")
+            lbBadge.isHidden = tabs.count < 2; rbBadge.isHidden = tabs.count < 2
+            layoutTabBadges()
         } else {
+            playBadge.isHidden = true
+            hintBar.isHidden = true
+            hintLabel.isHidden = entries.isEmpty && !favOnly
+            lbBadge.isHidden = true; rbBadge.isHidden = true
             playButton.setTitle("▶  시작", for: .normal)
             favButton.setTitle("\(star)  즐겨찾기", for: .normal)
             packButton.setTitle("ⓘ  팩 구경", for: .normal)
             hintLabel.text = "밀어서 고르기 · 가운데 표지 누르면 시작\(groupHint(pad: false)) · 큰 그림 옆으로 밀면 기종 · 즐겨찾기 길게 누르면 \(only)"
         }
+    }
+
+    func layoutTabBadges() {
+        let f = tabBar.frame
+        lbBadge.sizeToFit(); rbBadge.sizeToFit()
+        lbBadge.frame = CGRect(x: f.minX - lbBadge.bounds.width - 6, y: f.midY - 14, width: lbBadge.bounds.width, height: 28)
+        rbBadge.frame = CGRect(x: f.maxX + 6, y: f.midY - 14, width: rbBadge.bounds.width, height: 28)
     }
 
     func groupHint(pad: Bool) -> String {
@@ -689,7 +735,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     func coverSize(_ e: ArcadeEntry) -> CGSize {
         let h = ArcadeLayout.coverHeight
-        guard let s = e.sizes["cover"], s.height > 0 else { return CGSize(width: h * 0.72, height: h) }
+        guard let s = e.sizes["box3d"] ?? e.sizes["cover"], s.height > 0 else { return CGSize(width: h * 0.72, height: h) }
         let w = max(ArcadeLayout.coverMinW, min(ArcadeLayout.coverMaxW, h * s.width / s.height))
         return CGSize(width: w, height: h)
     }
@@ -697,7 +743,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     func coverImage(_ e: ArcadeEntry) -> UIImage? {
         let k = e.game.id as NSString
         if let c = coverCache.object(forKey: k) { return c }
-        let img = ArcadeStore.thumb(store.url(e.images["cover"]), maxPixel: 400)
+        let img = ArcadeStore.thumb(store.url(e.images["box3d"] ?? e.images["cover"]), maxPixel: 400)
         if let img = img { coverCache.setObject(img, forKey: k) }
         return img
     }
@@ -899,6 +945,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             self.heroView.image = nil
             self.heroBlur.image = nil
             self.logoView.image = nil
+            ArcadeCurtain.show(insert)
             insert.removeFromSuperview()
             self.sceneInsert = nil
             let g = game
@@ -913,6 +960,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
                 if let sys = g.system {
                     let cores = Array(sys.cores.filter { !$0.disabled })
                     if let pref = g.userPreferredCoreID ?? sys.userPreferredCoreID { core = cores.first { $0.identifier == pref } }
+                    let prefer = ["Snes9x", "mGBA", "Gambatte", "Genesis Plus GX", "GenesisPlusGX", "FCEU", "Nestopia"]
+                    if core == nil { core = prefer.lazy.compactMap { p in cores.first { $0.projectName.lowercased().hasPrefix(p.lowercased()) } }.first }
                     if core == nil { core = cores.first }
                     HIDProbe.add("코어 " + cores.map { $0.projectName }.joined(separator: ", ") + " → " + (core?.projectName ?? "없음"))
                 }
@@ -985,6 +1034,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         let cell = c.dequeueReusableCell(withReuseIdentifier: "c", for: ip) as! ArcadeCoverCell
         let e = entries[ip.item]
         cell.imageView.image = coverImage(e)
+        cell.isCase = e.images["box3d"] != nil
         cell.label.text = e.title
         cell.label.isHidden = cell.imageView.image != nil
         cell.setChosen(ip.item == current)
@@ -1518,7 +1568,7 @@ final class ArcadeSceneInsertView: UIView {
         let tk = ArcadeSceneInsertView.ease(CGFloat((el / ArcadeSceneInsertView.DOWN - 0.03) / 0.59))
         cartLayer.contents = fsx >= 0 ? (cartRaw ?? cartFront) : (cartBack ?? cartFront)
         cartTintLayer.contents = fsx >= 0 ? cartFront : (cartBack ?? cartFront)
-        cartTintLayer.opacity = Float(tk * 0.45)     // 끝까지 다 덮으면 너무 탁하다(12/8 대표) → 절반 아래로만
+        cartTintLayer.opacity = Float(tk * 0.7)      // 1.0 은 너무 탁하고(v2.12) 0.45 는 안 보였다(v2.13) → 0.7
         let ax = max(0.05, abs(fsx))
         let crTop = top, crH = cartH * cartScY
         var q: [CGPoint]
@@ -2157,6 +2207,10 @@ final class BLEPad {
             if arr.count == 9 { table[kk] = arr }
         }
         watchdog = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
+        loadDecodeTables()
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.saveLearned(force: true); HIDProbe.save(); BLEProbe.shared.flush(force: true)
+        }
     }
 
     static func key(_ a: UInt8, _ b: UInt8, _ c: UInt8, _ d: UInt8) -> UInt32 {
@@ -2167,6 +2221,10 @@ final class BLEPad {
 
     func tick() {
         if !active && !held.isEmpty { apply([]) }
+        if let vc = BLEPad.findControllerVC() {
+            let hide = active
+            if vc.view.isHidden != hide { vc.view.isHidden = hide; HIDProbe.add(hide ? "게임 화면 가상 패드 숨김(패드 붙음)" : "게임 화면 가상 패드 보임(패드 끊김)") }
+        }
         if active != wasActive { wasActive = active; ArcadePad.shared.onChange?() }
     }
 
@@ -2190,45 +2248,17 @@ final class BLEPad {
         for i in 0..<9 { p[i] = b[i + 2] ^ ref[i] }
         lastRaw = p
         var now = Set<String>()
-        // 단추 칸(8·9번 바이트)은 XOR 가 아니라 가만히 값에서 단추 값만큼 오르거나 내린다(칸마다 방향이 다름).
-        // XOR 로 풀면 A 가 A+B, Y 가 Y+X 처럼 읽혀 단추가 엉뚱하게 먹었다(12/8 안내 기록 A·B·X·Y·ZL·ZR·− 모두 ±값 하나로 확인)
-        func signedDiff(_ c: UInt8, _ r: UInt8) -> UInt8 { var v = Int(c &- r); if v > 127 { v -= 256 }; return UInt8(min(255, abs(v))) }
-        let b8 = signedDiff(b[8], ref[6]), b9 = signedDiff(b[9], ref[7])
-        if b8 & 0x01 != 0 { now.insert("A") }
-        if b8 & 0x02 != 0 { now.insert("B") }
-        if b8 & 0x08 != 0 { now.insert("X") }
-        if b8 & 0x10 != 0 { now.insert("Y") }
-        if b8 & 0x40 != 0 { now.insert("L") }
-        if b8 & 0x80 != 0 { now.insert("R") }
-        if b9 & 0x01 != 0 { now.insert("ZL") }
-        if b9 & 0x02 != 0 { now.insert("ZR") }
-        if b9 & 0x04 != 0 { now.insert("-") }
-        if b9 & 0x08 != 0 { now.insert("+") }
-        // 스틱·아날로그 트리거는 아직 못 풂(12/8) → 쓰지 않는다
-        // 십자키(10번 바이트): 칸마다 c = k + (p XOR m). 가만히 값과의 차 d 와 부호표 m 으로 p 를 구한다. 1 위 2 위오른 3 오른 4 아래오른 5 아래 6 아래왼 7 왼 8 위왼
-        // 10번 바이트 = 십자(아래 4비트) | L4 0x40 | R4 0x80. 차를 64 단위(뒤 단추)와 나머지(십자)로 나눈다
-        var di = Int(b[10] &- ref[8]); if di > 127 { di -= 256 }
+        // 섞는 방식: 값 c = 가만히 값 + (누름 XOR a) − a, a 는 칸마다 다름(12/8 기록 11만 줄로 확인).
+        // 그래서 한 꾸러미만으로는 단추 조합·십자 방향이 여러 가지로 읽힌다 → 누르고 있는 동안 들어오는 꾸러미들의 공통 답만 받는다.
+        // 칸별 a 는 미리 익힌 표(dmaskHex·bsignHex) + 쓰면서 더 익힌다. 시뮬레이션: 십자 206개 중 틀림 0, 단추 360개 중 틀림 3(A+B 누르는 순간)
+        for (bi, valid, names) in [(6, BLEPad.b8bits, BLEPad.b8names), (7, BLEPad.b9bits, BLEPad.b9names)] {
+            let on = decodeButtons(k, bi, Int(b[bi + 2]) - Int(ref[bi]), valid)
+            for (i, bit) in valid.enumerated() where on & bit != 0 { now.insert(names[i]) }
+        }
+        var di = Int(b[10]) - Int(ref[8]); di = ((di % 256) + 256) % 256; if di > 127 { di -= 256 }
         let hd = Int((Double(di) / 64).rounded()) * 64
         let d = di - hd
-        switch (hd + 256) & 0xFF {
-        case 64, 192: now.insert("L4")
-        case 128: now.insert("R4")
-        default: break
-        }
-        var hat = 0
-        if d != 0 {
-            func decode(_ m: Int) -> Int { return ((d + m) & 0xFF) ^ m }
-            if let m = masks[k] {
-                let h = decode(Int(m)); hat = (1...8).contains(h) ? h : lastHat
-            } else {
-                var cands: [Int: [Int]] = [:]
-                for m in 0..<8 { let h = decode(m); if (1...8).contains(h) { cands[h, default: []].append(m) } }
-                if cands.count == 1, let f = cands.first { hat = f.key; if f.value.count == 1 { learnMask(k, f.value[0]) } }
-                else if lastHat != 0, let ms = cands[lastHat] { hat = lastHat; if ms.count == 1 { learnMask(k, ms[0]) } }
-                else { hat = lastHat }   // 모르는 칸: 앞 상태 유지
-            }
-        }
-        lastHat = hat
+        let hat = decodeHat(k, d)
         if [8, 1, 2].contains(hat) { now.insert("up") }
         if [2, 3, 4].contains(hat) { now.insert("right") }
         if [4, 5, 6].contains(hat) { now.insert("down") }
@@ -2236,10 +2266,130 @@ final class BLEPad {
         apply(now)
     }
 
-    func learnMask(_ k: UInt32, _ m: Int) {
-        masks[k] = UInt8(m)
-        maskLearned[String(format: "%08X", k)] = m
-        if maskLearned.count % 10 == 0 { UserDefaults.standard.set(maskLearned, forKey: "arcade.blepad.mask") }
+    static let b8bits: [UInt8] = [1, 2, 8, 16, 64, 128], b8names = ["A", "B", "X", "Y", "L", "R"]
+    static let b9bits: [UInt8] = [1, 2, 4, 8], b9names = ["ZL", "ZR", "-", "+"]
+    static let dmaskHex = "00309c7d01010066ceb20101009e4270020200eeeb6b0404018b0c55010101feac05080802c5d4394040042f3990010104653da2404004d006ce080805dbae02202006019d784444064032c802020641d8b7101006eb15fe04040724da9c202007457d4201010770abcb8080082aa28002020830f1ec0202088276e6404009b7f0a3080809cb834740400a255eda04040a354d1a02020a413ced20200b15a07b08080b17d63608080b209bd310100baf4d9a80800bcf9a7c01010bfbcbdb40400c0b793008080c14344904040c3dd76180800ce7bde202020d68894801010d839dd220200dc06bab02020e7b34c908080f8ac6ae020210122c450101114cea24404011c475aeaaaa11c80ed2202011e20586111111fbaf4d222212f466de202012fad23804041318bb63010113bed960020214131781010114b63eeaa0a015bc605b808015c6203b0202162d9d52020216468dba010116c5a67e050516d5cfdd505016dec5e6444417b058f7202017fe25165050181f165601011a720e5202021a8bfacc11111ad524c155551b0b531f02021b98ddf202021be8dbf310101cd15c5d88881d8597c110101e6a1cbd01011eb01d1280801ee6e97804041eef2d8a05051fd495be80801fe883c78080202be2a00101205825964040205d4ef20202215dce32020221ffd6b6404022264f1d010124ad57210202255de4210202261e7dc2010126239b531010263b0b7b080826f770630101279988bd111127fde09b01012958b686010129b86461808029d97e8a11112a1dd4b902022adc79b004042b668f3d04042bc42cc501012bef1f1502022c33c02b01012c66f56e20202c7e384740402d628cbe88882dc6ebeb88882df1f6a620202e33b08308082ebd613404042ecc0a5410102f98a87f50502febf62601012ff3b9d0444430c76ee2020231027f45010132726260020232e0eea2404032ec4124505032ecac85202033557469080834337b43aaaa346c24410505355382104444360caa040404363509085050371c974105053771d35f080837f41abc0101381bcd5aa0a03846fccd01013866868e0202396a125880803a171b9302023b3550f310103b566c6502023b58ba2c44443b5bc1e401013bbba15410103c2bd83705053d2e49ff0a0a3d5ad15c01013d9b318c55553e56310c02023ed456f604043ef7a40180803f5da55601013f628c9522223fa9be2a0101414f4a748888418939100404429b38c78080443cb20840404469725f0a0a44e5592080804573ef6d080846a7a0fb010146d3185704044706d33502024757ad748888477210d31010478843a7404047b37a8c010147e5c43180804815c44c5050481e0d7a11114848539f8080486e7a0c020248dbbeaa080848fee01b808049bc814411114a107bc380804a29653608084a5160db40404a75726820204ac3fa4c40404ad016d60a0a4ad6f7f101014baa8fbd01014bceb34f05054bcf44f101014bd8ec2502024bf2567602024c48c23008084cb47fc501014e467c0d0a0a4e9c712c44444f6cbfe502024fd7025011114ff22a31888852b4665e404052cb2b0b080852f9f8a7404053a5b3cf08085433efed202054af157e040454dc87490404564387c90a0a5669800b080856b5f5ee101056bd2f0d2222570761b48080580f9afc08085838c82f0101585ced6a020259773fa5404059863248111159fd338f08085a3b7c8d10105aba22c088885adb004b02025b4c99c008085b6cbcad04045d1e68df04045d4a6a6402025edd117c01015fcd8e128080601165b6404060192719444460f6fc4d020261ac2063010161cd0bfb0101625e63b7101062751053101062b22f8d101064bbaa84010164fadc9d80806509e17408086602f36f101066d88b3b0202670b10df55556763eaa40202680ddb734040690412d810106942d5de202069b777b1101069d4bc2d010169d85adc20206a055cdd40406a19c2b004046a1dcc3502026a24084f04046a8a432720206c9d13ff88886e3ec0ab22226e54e5f604047069edea202070c90ffdaaaa7105b54e0808710ea5d6020271c8ccb5505072e552f8020272e7732f010172fb08cf080873d281c4404075fbf827202077642b8b01017765860e404077730ad4404077bc20bb040478353a6c1010785a358e222279e5304320207a09a48101017a95901344447ade447120207b02808b01017b72e57602027b7c6fad04047d456b8b01017e8ac96820207feb2a440101831669b802028462a1d4505084acf3ef505086072317404087a38768aaaa880341a42222883d5b330101885a5073404089151d92111189420f7d55558958c367404089e46f2d01018a10b5ce08088a4191bc01018a61949940408ab2330f02028b1b2d0a02028b48e22080808b72547980808beae69e80808bf6e779aaaa8c074b9b01018e35c3e702028ea7bf6502028ed8f22888888f2cb1cc01018fc230c380809103a35744449154322f55559301c7e940409310baac0101940385c6808094b48411020295094af4080896057e0a020296ed0307101097e9cdda040497f18491101098486337040498738c15222299cad03301019a3b0dfa04049a6c9fd501019b5a4cf540409c456ae401019c96466ea0a09cfd4f9d80809f56559e80809f5e0cd50101a3a336c68080a542f4291010a6332e420101a65471ac0101a65f3512a0a0a6e93f250202a71872e80404a7de685faaaaa824dff54040a82892981010a8399e7a5555a8b096161010a9012ac44040a902d55e4040a98d04510808a9c5888f0808a9e929981010a9e998174040aa0304d12020aa17d2b80202aa68ab4b2222ab1d11fc0808ab575e5a2020ab5efd822020abbc1a3c8888abf293bf8080ac2e486f1010ac6b137f1111ac7637110202ac766d2a0101acb3f2a80505ad084b1b8080ad6de7f98080af8d18d71111afb337911010b10a96964040b12bb8071010b15f5f352222b1d8b9505050b1eea9588080b25328bf8080b318f4a90505b3ec22401111b47e99400101b4bd67394040b50185460202b5a86daa0808b6c907892222b7221e3a4040b72c3d220202b759350e4040b7e300cb8080b80a5fb51010b81b3aec0202b91901040404b9c3e1f40808b9e9e3772020b9ea52780404ba2289c80202bc844b135555bd6a5a5c0101bd6bfd022020bf64b14c4444c0de1fbeaaaac1f38a940101c1f9c62e0202c2f047291010c333752e0202c4a136460202c50c2ec20101c6e546ee1010c6f857a11010c73cad4a4444c7a8e4a11010c7aa03872222c7f978675050c801a6fe0404c808b4890202c842fb838888c84af16c1010c890e61e0202c8a1cf5d0808c8ce8bbb0404c93e406b5555ca2ca7590202ca328e921111cad848ef5050cae8ff050808caea3b238080cbb56b2b0101cc0814592222cc7ed7e10404ccd678e70202ccf474e94040cd08e81f0202cdf202d00404ce65511c8080ced819000202cf54adca0202d0288a140404d0c647a90404d0fec8af0101d25cca340404d2c905060202d2d2fe4a4040d2de1f950202d36907090404d501de1a0202d5b35877a0a0d666cb5b8080d67bde9a8080d68e09880808d6bbc4b11010d6d6d9e00202d6f25db20101d75e5bb30404d7a8bd62aaaad7e1e9f80202d7ed92184040d80117018888d80690930202d8ae29184040d9c859a00101da7a880f0202dae177318080daeafeca0202db0e23970404db2dc9e80404db4321940101dc1567b9aaaadca61b134040dcc7263e0101dcdaf4185555dcfc551e2222dd8d49288080e0f819800202e188a9d81010e2e8b8872020e3b93ba30808e495b2888888e5021eba0101e5a7ee220202e5a8b4090404e5eb76660101e748519c2020e7b79cfd0202e7c801840101e854fb030505e8668d3a4040e8ebd0b34444e94bafcd0101e9c8d1dc2020e9f964e10404ea23dc1d0101ea3fb6060202ea7821140404eaad73af0101eb0fbbe30101ebc5064e0808ebf969380404ecce4c750505ed4145a6a0a0edb1d3df0404ee41da1c8080ee62f9f05050ef3b45260101efcaa8ff8888efcf42f04444f04694195555f0e8f0238080f310933f2020f347c5660101f3a9ee401111f3ceae822020f58a62e00202f60aa2000202f61640eb0808f627dd722020f75d8dec2222f7e95d320202f8f982905555f91ca7d98080f994b7510808f998df750101fa0ab7d12020fa3427994040fa45e89f8080fa569efa0404fa62c7698888fa71283f2020fabda3d70101fb6849a80101fb813c6d0808fb886e622222fba6cab48080fbd6ff852020fbe6e3f72020fbec4e722020fbf814d98080fc1b6ce50202fc60c1640202fc999f550101fca93e6a0202fdae953e0101fe09913c0808fe66eca54040feed26be8080feee70e30101fef098970404ff31f9700202"
+    static let bsignHex = "00309c7d6020200309c7d702000066ceb270400009e42706400000eeeb6b6909000eeeb6b70800018b0c556400002c5d4396030202c5d43970602042f399064000042f39907040404653da27080004d006ce6500004d006ce7010105dbae0260800064032c864000064032c8704000641d8b76c0c006eb15fe6c0800724da9c6808007457d42640000770abcb603020770abcb70400082aa28068080082aa280704000830f1ec6420009b7f0a36404009cb8347603000a255eda640400a354d1a6d0800a413ced603030a413ced708000b15a07b705040b17d636602020b17d636702020baf4d9a640400bcf9a7c608000bfbcbdb701010c0b7930642400c0b7930704040c143449640400c143449702000c3dd761640000c3dd761704040ce7bde2640000ce7bde2702000d688948701000d839dd2640400d839dd270c040dc06bab608000dc06bab704000e7b34c961b1310122c4560200114cea247040011c475ae7050011c80ed26020211e205866400011fbaf4d6c28011fbaf4d7020212f466de640001318bb637020013bed9606030213bed960701011413178160300141317817020214b63eea6430214b63eea7040015bc605b70400162d9d526828016468dba6010016dec5e66505017fe25166818019c38131640001a720e52704041a8bfacc610101a8bfacc703001b0b531f640401b98ddf2642021b98ddf2703001be8dbf3680801be8dbf3706061cd15c5d702001d8597c1648401e6a1cbd618001e6a1cbd708001eb01d12640001ee6e978704041eef2d8a610001eef2d8a703001fd495be640001fe883c7642002058259664240205d4ef26ca82205d4ef270100215dce326030321ffd6b66404021ffd6b67010024ad572170400261e7dc26400026f770636080026f770637040027fde09b6404027fde09b706002958b686601002958b68670e0429d97e8a643002adc79b0603012adc79b0708002b668f3d704042bc42cc5602022bc42cc5701002bef1f15640002c66f56e702002c7e3847640002dc6ebeb602022df1f6a66c3c12ebd6134702002f98a87f608002f98a87f701002ff3b9d06531332ec41246404034337b4360800346c244164040346c2441706003553821065010360caa0464000371c97416404037f41abc6808037f41abc70c08381bcd5a60202381bcd5a704043846fccd704003866868e70400396a1258603003a171b93704003b3550f3650503b566c65640403b566c65704003b58ba2c680803b5bc1e4640003bbba154640403c2bd837602003c2bd837708003d0890ff603013d5ad15c640403d5ad15c704003d9b318c610003d9b318c702003e56310c706003ef7a401640003ef7a401701003f5da556648003f628c95608003f628c95709083fa9be2a680803fa9be2a7020041893910640004189391070101429b38c770404443cb2086030144e55920706004573ef6d6400046a7a0fb7040446d318576414046d3185770100477210d364040478843a764000478843a77040047b37a8c6400047e5c43170101481e0d7a60800481e0d7a709014848539f640004848539f70800486e7a0c6080848dbbeaa6400048fee01b7060249bc8144603004a107bc3650504a5160db640004a757268640004ac3fa4c683824ad016d66c0804ad6f7f1643024bceb34f603014bceb34f70c044bd8ec25608004bf25676708004c48c230680804cb47fc5642024cb47fc5701004f6cbfe5640004fd702506400052b4665e6400052cb2b0b7010152f9f8a76400052f9f8a77040053a5b3cf640005433efed640005433efed7020054af157e6c0c054dc87496404054dc874970909564387c9640405669800b648005669800b7080056b5f5ee6100056b5f5ee701005838c82f64000585ced6a7040059773fa56838359773fa570100598632486404059fd338f640405a3b7c8d650405a3b7c8d702005aba22c0640005b4c99c06c0805b4c99c0703005d1e68df643025d4a6a64640405edd117c640405edd117c701005fcd8e12650005fcd8e1270606601165b660303601165b67040460f6fc4d7040461cd0bfb70800625e63b764140625e63b77020262b22f8d6504064bbaa847020064fadc9d610006509e174610106509e174702006602f36f601016602f36f704046763eaa464040690412d8640006942d5de6400069b777b16030069d4bc2d6400069d85adc603026a055cdd640006a19c2b0650006a1dcc35642006a8a4327640406e54e5f6704047069edea608007069edea7040070c90ffd640007105b54e70a02710ea5d66400071c8ccb56400071c8ccb57010072e552f86080072e552f87010172e7732f6888872e7732f7040072fb08cf6410072fb08cf7040073d281c47040075fbf8276494977642b8b6420277642b8b7080077730ad46400077bc20bb6434377bc20bb7040478353a6c6400079e530436430279e5f771643007a09a481648007a959013704007ade4471640007b02808b640007b72e576702007b7c6fad642007b7c6fad704007feb2a4468280831669b8640408607231764040880341a464040883d5b3368282883d5b337050189e46f2d640008a10b5ce640008a4191bc601008ab2330f64b018b1b2d0a680808b725479640408b725479709018beae69e704048bf6e7796c0c08bf6e779704008c074b9b642408e35c3e7650408e35c3e7701008ea7bf65640408fc230c3602009103a357701009301c7e9640009310baac608009310baac70202940385c66434294b484117040495094af4640409624a0436400096ed03077040097e9cdda6484897f184916430397f18491701019848633764000984863377010098738c156400099cad0336400099cad033702029a6c9fd5640009b5a4cf5603009c456ae4640009c96466e640409c96466e702009cfd4f9d680809cfd4f9d704049f56559e640409f56559e704049f5e0cd564100a3a336c660302a3a336c670800a6332e4270404a65471ac61000a6e93f2564040a71872e864000a7de685f64000a7de685f70400a824dff568380a828929864302a828929870100a8b0961670a02a9012ac464000a9012ac470908a902d55e60301a902d55e70800a9c5888f64140a9c5888f70400a9e9299868080a9e9981760200aa0304d164040aa0304d170800aa17d2b864840aa17d2b870400aa68ab4b64040ab5efd8260200ab5efd8270602abbc1a3c70400abf293bf60300ac2e486f70100ac6b137f64140ac6b137f70400ac76371164240ac766d2a65250ad084b1b64302ad6de7f964000ade954f960200af8d18d760808af8d18d770100afb337916c080afb3379170a08b15f5f3568080b15f5f3570400b1d8b95060303b1eea95864000b1eea95870501b25328bf64340b2be8b6370808b3ec224065240b3ec224070100b4bd673964000b501854664200b7221e3a60101b7221e3a70600b72c3d2270404b759350e64000b7e300cb60100b7e300cb70602b81b3aec70800b919010470202b9c3e1f470606b9e9e37760200b9e9e37770400b9ea527870303ba2289c861000ba2289c870101bd6a5a5c60b01bf64b14c64000bf64b14c70800c1f38a9460200c1f9c62e61000c1f9c62e70400c2f0472960301c2f0472970900c333752e64000c333752e70400c4a1364670800c6e546ee64040c6f857a170404c73cad4a64000c73cad4a70808c7a8e4a164000c7a8e4a170505c7aa038764040c7aa038770200c7f9786760301c801a6fe70400c808b4896c280c890e61e64040c8a1cf5d64040c8a1cf5d70604c8ce8bbb61800ca2ca75960302ca2ca75970800ca328e9265050ca328e9270400cad848ef70400cae8ff056c080caea3b2364000cbb56b2b64000cc7ed7e170a00ccd678e764141ccf474e968080ccf474e970800cd08e81f64040ce65511c70400ced8190060202cf54adca70404d0288a1470101d0c647a96c282d0c647a970404d0fec8af70808d25cca3464040d25cca3470e08d2c9050664040d369070964040d369070970808d501de1a60202d501de1a70404d666cb5b68080d666cb5b70400d67bde9a60800d68e098870400d6d6d9e064000d6d6d9e070100d6f25db264000d75e5bb364040d75e5bb370302d7a8bd6260301d7e1e9f870404d801170170602d806909364000d8ae291864a00d8ae291870202d9c859a064000d9c859a070100dae1773164000daeafeca64302daeafeca70202db0e239770400db2dc9e870404dc1567b960100dc1567b970202dca61b1364040dcc7263e60202dcfc551e61000dcfc551e70400dd8d492860300e0f8198064040e188a9d864301e188a9d870202e2e8b88764040e3b93ba370200e495b28864040e5021eba60200e5021eba70202e5a7ee2264000e5a8b40970400e5eb766664040e5eb766670404e748519c60202e748519c70202e7b79cfd64800e7c8018464040e854fb0364040e8668d3a70400e8ebd0b370400e94bafcd64000e9c8d1dc64800e9f964e16c080e9f964e170200ea23dc1d70c00ea3fb60660800ea3fb60670200ea78211470200ebc5064e64040ebc5064e70202ebf9693864000ecce4c7564000ed4145a664040ed4145a670404edb1d3df64000ee41da1c64040ee62f9f060300ee79f2ff68080ef3b452670404efcaa8ff64000efcf42f070200f046941970404f0e8f02370202f310933f6d0c0f347c56664040f347c56670404f3ceae8264040f3ceae8270501f58a62e061000f58a62e070400f60aa2006c080f61640eb64000f61640eb70800f627dd7264200f627dd7270202f7e95d3264b03f91ca7d970400f994b75164000f998df7560100fa0ab7d164242fa34279960800fa45e89f64000fa569efa64000fa71283f64040fa71283f70c00fb813c6d65000fb886e6270400fba6cab464040fbd6ff8564000fbe6e3f770800fbf814d970400fc1b6ce568080fc60c1646c0c0fc60c16470200fc999f5564000fc999f5570301fca93e6a60202fdae953e64303fe09913c64040fe261c3d64200feed26be64300feee70e364302fef0989764000ff31f97064200"
+    var dmask: [UInt32: UInt16] = [:]                 // 십자: 칸별로 가능한 a(아래 4비트) 모음
+    var bsign: [UInt32: (UInt8, UInt8)] = [:]          // 단추: (칸<<8|바이트) → (아는 비트, 그중 a=1 인 비트)
+    var hatHold: Set<Int>? = nil, hatLast = 0, hatZeros = 0
+    var btnHold: [Int: Set<UInt8>] = [:], btnLast: [Int: UInt8] = [:], btnZeros: [Int: Int] = [:]
+    var learnDirty = 0
+
+    func loadDecodeTables() {
+        func hexBytes(_ h: String) -> [UInt8] {
+            let u = [UInt8](h.utf8); var out: [UInt8] = []; var i = 0
+            func nib(_ c: UInt8) -> UInt8 { return c >= 97 ? c - 87 : (c >= 65 ? c - 55 : c - 48) }
+            while i + 1 < u.count { out.append(nib(u[i]) << 4 | nib(u[i + 1])); i += 2 }
+            return out
+        }
+        let dm = hexBytes(BLEPad.dmaskHex)
+        var i = 0
+        while i + 6 <= dm.count { dmask[BLEPad.key(dm[i], dm[i + 1], dm[i + 2], dm[i + 3])] = UInt16(dm[i + 4]) << 8 | UInt16(dm[i + 5]); i += 6 }
+        // bsign: 칸 8글자 + 바이트 1글자 + 아는 비트 2글자 + a 비트 2글자
+        let u = [UInt8](BLEPad.bsignHex.utf8)
+        i = 0
+        while i + 13 <= u.count {
+            let kb = hexBytes(String(decoding: u[i..<i + 8], as: UTF8.self))
+            let bi = Int(u[i + 8] - 48)
+            let km = hexBytes(String(decoding: u[i + 9..<i + 13], as: UTF8.self))
+            let kk = BLEPad.key(kb[0], kb[1], kb[2], kb[3])
+            bsign[UInt32(truncatingIfNeeded: (UInt64(kk) << 4) | UInt64(bi))] = (km[0], km[1])
+            i += 13
+        }
+        let ud = UserDefaults.standard
+        for (k, v) in (ud.dictionary(forKey: "arcade.blepad.dmask2") as? [String: Int]) ?? [:] { if let kk = UInt32(k, radix: 16) { dmask[kk] = UInt16(v & 0xFFFF) } }
+        for (k, v) in (ud.dictionary(forKey: "arcade.blepad.bsign2") as? [String: Int]) ?? [:] { if let kk = UInt32(k, radix: 16) { bsign[kk] = (UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)) } }
+        HIDProbe.add("패드 풀이표: 십자 \(dmask.count)칸 · 단추 \(bsign.count)칸")
+    }
+
+    func saveLearned(force: Bool = false) {
+        learnDirty += 1
+        guard force || learnDirty >= 25 else { return }
+        learnDirty = 0
+        var a: [String: Int] = [:], b: [String: Int] = [:]
+        for (k, v) in dmask { a[String(k, radix: 16)] = Int(v) }
+        for (k, v) in bsign { b[String(k, radix: 16)] = Int(v.0) << 8 | Int(v.1) }
+        UserDefaults.standard.set(a, forKey: "arcade.blepad.dmask2")
+        UserDefaults.standard.set(b, forKey: "arcade.blepad.bsign2")
+    }
+
+    func decodeHat(_ k: UInt32, _ d: Int) -> Int {
+        if d == 0 {
+            hatZeros += 1
+            if hatZeros >= 2 { hatHold = nil; hatLast = 0 }   // 누르는 중에도 가끔 「안 누름」 꾸러미가 하나씩 섞여 온다 → 두 번 연속일 때만 뗌
+            return hatLast
+        }
+        hatZeros = 0
+        let ms = dmask[k] ?? 0xFFFF
+        func dec(_ m: Int) -> Int { return ((d + m) & 0xFF) ^ m }
+        var c = Set<Int>()
+        for m in 0..<16 where ms & (1 << m) != 0 { let h = dec(m); if (1...8).contains(h) { c.insert(h) } }
+        guard !c.isEmpty else { return hatLast }
+        if let h = hatHold, !h.intersection(c).isEmpty { hatHold = h.intersection(c) } else { hatHold = c }
+        let hold = hatHold ?? c
+        var hat = 0
+        if hold.count == 1 { hat = hold.first! }
+        else if hold.contains(hatLast) { hat = hatLast }
+        else if hatLast != 0 {   // 방향을 바꾼 순간: 앞 방향에서 가장 가까운 것
+            let last = hatLast
+            func dist(_ h: Int) -> Int { let a = (h - last + 8) % 8; return min(a, 8 - a) }
+            hat = hold.min { dist($0) < dist($1) } ?? 0
+        }
+        if hat != 0, hold.count == 1 {
+            var nm: UInt16 = 0
+            for m in 0..<16 where ms & (1 << m) != 0 && dec(m) == hat { nm |= 1 << m }
+            if nm != 0 && nm != ms { dmask[k] = nm; saveLearned() }
+        }
+        hatLast = hat
+        return hat
+    }
+
+    func decodeButtons(_ k: UInt32, _ bi: Int, _ raw: Int, _ valid: [UInt8]) -> UInt8 {
+        var d = ((raw % 256) + 256) % 256
+        if d == 0 {
+            btnZeros[bi, default: 0] += 1
+            if btnZeros[bi, default: 0] >= 2 { btnHold[bi] = nil; btnLast[bi] = 0 }
+            return btnLast[bi] ?? 0
+        }
+        if d > 127 { d -= 256 }
+        btnZeros[bi] = 0
+        let sk = UInt32(truncatingIfNeeded: (UInt64(k) << 4) | UInt64(bi))
+        let (known, neg) = bsign[sk] ?? (0, 0)
+        var cands: [(UInt8, UInt8)] = []
+        let n = valid.count
+        for sub in 0..<(1 << n) {
+            var set: UInt8 = 0
+            for i in 0..<n where sub & (1 << i) != 0 { set |= valid[i] }
+            let unk = set & ~known
+            var s2 = unk
+            while true {
+                let negs = (neg & known & set) | s2
+                var sum = 0
+                for i in 0..<8 { let bit = UInt8(1 << i); if set & bit != 0 { sum += (negs & bit != 0 ? -1 : 1) * Int(bit) } }
+                if ((sum - d) % 256 + 256) % 256 == 0 { cands.append((set, negs)) }
+                if s2 == 0 { break }
+                s2 = (s2 &- 1) & unk
+            }
+        }
+        let sets = Set(cands.map { $0.0 })
+        guard !sets.isEmpty else { return btnLast[bi] ?? 0 }
+        if let h = btnHold[bi], !h.intersection(sets).isEmpty { btnHold[bi] = h.intersection(sets) } else { btnHold[bi] = sets }
+        let hold = btnHold[bi] ?? sets
+        let last = btnLast[bi] ?? 0
+        var on: UInt8
+        if hold.count == 1 { on = hold.first! }
+        else if hold.contains(last) { on = last }
+        else { on = hold.min { $0.nonzeroBitCount < $1.nonzeroBitCount } ?? 0 }
+        if hold.count == 1 {
+            let sg = Set(cands.filter { $0.0 == on }.map { $0.1 })
+            if sg.count == 1, let ng = sg.first {
+                let nk = known | on, nn = (neg & ~on) | ng
+                if nk != known || nn != neg { bsign[sk] = (nk, nn); saveLearned() }
+            }
+        }
+        btnLast[bi] = on
+        return on
     }
 
     func apply(_ now: Set<String>) {
@@ -2395,7 +2545,7 @@ final class ArcadeHIDTestViewController: UIViewController {
     var stepTimer: Timer?
 
     func runGuide() {
-        let keys = ["A", "B", "X", "Y", "십자 ↑", "십자 ↓", "십자 ←", "십자 →", "L", "R", "ZL(L2)", "ZR(R2)", "+", "−",
+        let keys = ["A", "B", "X", "Y", "십자 ↑", "십자 ↓", "십자 ←", "십자 →", "십자 ↗", "십자 ↘", "십자 ↙", "십자 ↖", "L", "R", "L4(뒤 왼쪽)", "R4(뒤 오른쪽)", "B+R 같이", "B+십자 → 같이", "ZL(L2)", "ZR(R2)", "+", "−",
                     "왼쪽 스틱 ↑", "왼쪽 스틱 ↓", "왼쪽 스틱 ←", "왼쪽 스틱 →", "왼쪽 스틱 누르기(L3)",
                     "오른쪽 스틱 ↑", "오른쪽 스틱 ↓", "오른쪽 스틱 ←", "오른쪽 스틱 →", "오른쪽 스틱 누르기(R3)", "A+B 같이"]
         steps = ["아무것도 누르지 마세요"]
@@ -2601,6 +2751,105 @@ extension PVGameLibraryViewController {
 }
 
 enum ArcadeShown { static var original = false; static var holdUntil = Date.distantPast }
+
+// 오락실을 닫고 에뮬이 뜰 때까지 사이에 프로비넌스 목록이 비치지 않게 덮는 창(12/8 대표 「미관상 안 좋다」)
+enum ArcadeCurtain {
+    static var window: UIWindow?
+    static func show(_ from: UIView) {
+        guard let snap = from.snapshotView(afterScreenUpdates: false) else { return }
+        let w = UIWindow(frame: UIScreen.main.bounds)
+        w.windowLevel = UIWindow.Level.alert + 1
+        let vc = UIViewController()
+        vc.view.backgroundColor = .black
+        snap.frame = vc.view.bounds
+        snap.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        vc.view.addSubview(snap)
+        w.rootViewController = vc
+        w.isUserInteractionEnabled = false
+        w.isHidden = false
+        window = w
+        let started = Date()
+        func poll() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                var v = UIApplication.shared.delegate?.window??.rootViewController
+                var emu = false
+                while let c = v { if String(describing: type(of: c)).contains("EmulatorViewController") { emu = true }; v = c.presentedViewController }
+                if emu || Date().timeIntervalSince(started) > 6 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + (emu ? 0.5 : 0)) { hide() }
+                } else { poll() }
+            }
+        }
+        poll()
+    }
+    static func hide() {
+        guard let w = window else { return }
+        UIView.animate(withDuration: 0.3, animations: { w.alpha = 0 }, completion: { _ in w.isHidden = true; if window === w { window = nil } })
+    }
+}
+
+// 노트20 안내 줄의 흰 단추 표시(글자 하나 = 원, 여러 글자 = 알약)
+final class ArcadeBadge: UILabel {
+    var dark = false { didSet { backgroundColor = dark ? .black : .white; textColor = dark ? .white : .black } }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .white
+        textColor = .black
+        font = UIFont.boldSystemFont(ofSize: 15)
+        textAlignment = .center
+        clipsToBounds = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        let t = super.sizeThatFits(size)
+        let h: CGFloat = 28
+        return CGSize(width: max(h, t.width + ((text ?? "").count > 1 ? 22 : 0)), height: h)
+    }
+    override func layoutSubviews() { super.layoutSubviews(); layer.cornerRadius = bounds.height / 2 }
+}
+
+final class ArcadeHintBar: UIView {
+    private var views: [(ArcadeBadge, UILabel)] = []
+    private var leftCount = 0
+    func set(left: (String, String), right: [(String, String)]) {
+        views.forEach { $0.0.removeFromSuperview(); $0.1.removeFromSuperview() }
+        views = []
+        for (k, t) in [left] + right {
+            let b = ArcadeBadge()
+            b.text = k
+            if k == "☰" { b.font = UIFont.boldSystemFont(ofSize: 18) }
+            let l = UILabel()
+            l.text = t
+            l.font = UIFont.systemFont(ofSize: 16)
+            l.textColor = UIColor(white: 0.82, alpha: 1)
+            addSubview(b); addSubview(l)
+            views.append((b, l))
+        }
+        leftCount = 1
+        setNeedsLayout()
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let h = bounds.height
+        func place(_ pair: (ArcadeBadge, UILabel), x: CGFloat) -> CGFloat {
+            let bs = pair.0.sizeThatFits(.zero)
+            let bw = pair.0.text == "☰" || pair.0.text == "◀▶" ? max(bs.width, 44) : bs.width
+            pair.0.frame = CGRect(x: x, y: (h - 28) / 2, width: bw, height: 28)
+            pair.1.sizeToFit()
+            pair.1.frame = CGRect(x: x + bw + 8, y: (h - pair.1.bounds.height) / 2, width: pair.1.bounds.width, height: pair.1.bounds.height)
+            return bw + 8 + pair.1.bounds.width
+        }
+        guard !views.isEmpty else { return }
+        _ = place(views[0], x: 0)
+        var widths: [CGFloat] = []
+        for p in views.dropFirst() { widths.append(place(p, x: 0)) }
+        var x = bounds.width
+        for (i, p) in views.dropFirst().enumerated().reversed() {
+            x -= widths[i]
+            _ = place(p, x: x)
+            x -= 30
+        }
+    }
+}
 
 // 즐겨찾기(게임 md5 로 기억) — 노트20과 같게 홈 두 번째 버튼·Y·「즐겨찾기만」(B)
 enum ArcadeFavs {
