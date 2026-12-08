@@ -2605,12 +2605,13 @@ final class BLEPad {
         return out
     }
 
-    // 노트20 레트로아크와 같은 단축키(12/8 모딩 세션 회신, retroarch.cfg 11/26 사본 기준)
-    //   − (셀렉트) 를 누른 채: R 저장 · L 불러오기 · ZR 누르는 동안 빨리(500%) · A 슬롯 − · Y 슬롯 + · ZL 되감기(Provenance 에 없음 → 안내만)
-    //   + 와 − 같이 = 게임 끝내기(자동 저장하고 나감) · − 누른 채 X = Provenance 메뉴(노트20엔 없음, 가상 패드를 숨겨 메뉴 단추가 안 보이므로)
-    //   슬롯: Provenance 는 번호 칸이 없고 저장이 쌓이므로, 슬롯 n = 최근 손으로 한 저장 중 n 번째(1 = 가장 최근)
+    // 노트20 레트로아크와 같은 단축키(12/8 모딩 세션 회신 R-1208-2020-yv, 11/28 폰 설정 기준)
+    //   − (셀렉트) 를 누른 채: R = 저장·불러오기 메뉴(게임 멈춤, 슬롯 고르고 저장/불러오기) · A 슬롯 − · Y 슬롯 + · ZR 누르는 동안 빨리(500%)
+    //   ZL 되감기는 Provenance 에 없음 → 안내만 · + 와 − 같이 = 게임 끝내기 · − 누른 채 X = Provenance 메뉴
+    //   바로 저장·바로 불러오기는 노트20처럼 없앰(대표 「계속 잘못 로딩되고 세이브 한다」 11/28)
     var consumed = Set<String>()
-    var saveSlot = 1
+    var saveSlot = 0
+    var saveMenu: ArcadeSaveMenu?
     static func emulatorVC() -> PVEmulatorViewController? {
         func walk(_ v: UIViewController?) -> PVEmulatorViewController? {
             guard let v = v else { return nil }
@@ -2620,10 +2621,15 @@ final class BLEPad {
         }
         return walk(UIApplication.shared.keyWindow?.rootViewController)
     }
-    func manualStates(_ e: PVEmulatorViewController) -> [PVSaveState] {
-        let all = Array(e.game.saveStates.sorted(byKeyPath: "date", ascending: false))
-        let manual = all.filter { !$0.isAutosave }
-        return manual.isEmpty ? all : manual
+    // 게임에 눌려 있던 것을 모두 뗀다(메뉴를 열 때 − 등이 눌린 채 남지 않게)
+    func releaseGameInputs() {
+        guard let vc = BLEPad.findControllerVC() else { return }
+        let props = BLEPad.props(vc)
+        if let bd = vc as? JSButtonDelegate { for (_, b) in pressedButtons { bd.buttonReleased(b) } }
+        pressedButtons = [:]
+        if let d = vc as? JSDPadDelegate, let pad = props["dPad"] as? JSDPad, lastDir != .none { d.dPad(pad, didRelease: lastDir) }
+        lastDir = .none; dirs = []
+        if let ss = vc as? StartSelectDelegate { ss.releaseStart(forPlayer: 0); ss.releaseSelect(forPlayer: 0) }
     }
     func hotkey(_ n: String, _ down: Bool) -> Bool {
         if !down, consumed.remove(n) != nil {
@@ -2642,17 +2648,16 @@ final class BLEPad {
         consumed.insert(n)
         switch n {
         case "R":
-            e.createNewSaveState(auto: false, screenshot: nil) { r in
-                DispatchQueue.main.async { if case .success = r { self.saveSlot = 1; BLEPad.toast(e, "저장했습니다 (슬롯 1)") } else { BLEPad.toast(e, "저장 못 함") } }
-            }
-        case "L":
-            let st = manualStates(e)
-            if saveSlot <= st.count { e.loadSaveState(st[saveSlot - 1]); BLEPad.toast(e, "슬롯 \(saveSlot) 불러옴") }
-            else { BLEPad.toast(e, "슬롯 \(saveSlot) 비어 있음") }
+            consumed.insert("-")
+            releaseGameInputs()
+            let m = ArcadeSaveMenu(emulator: e, slot: saveSlot)
+            m.onClose = { [weak self] slot in self?.saveSlot = slot; self?.saveMenu = nil; self?.consumed.removeAll() }   // 메뉴 중 뗀 단추가 기록에 남아 나중 뗌을 삼키지 않게
+            saveMenu = m
+            m.open()
         case "ZR": e.core.gameSpeed = GameSpeed(rawValue: 2) ?? .normal; BLEPad.toast(e, "빨리 감기 ▶▶")
         case "ZL": BLEPad.toast(e, "되감기는 이 에뮬에 없습니다")
-        case "A": saveSlot = max(1, saveSlot - 1); BLEPad.toast(e, "저장 슬롯 \(saveSlot)")
-        case "Y": saveSlot = min(9, saveSlot + 1); BLEPad.toast(e, "저장 슬롯 \(saveSlot)")
+        case "A": saveSlot = max(0, saveSlot - 1); BLEPad.toast(e, "상태 슬롯 \(saveSlot)")
+        case "Y": saveSlot = min(9, saveSlot + 1); BLEPad.toast(e, "상태 슬롯 \(saveSlot)")
         case "X": BLEPad.pressMenu(e)
         default: consumed.remove(n); return false
         }
@@ -3064,6 +3069,149 @@ enum ArcadeCurtain {
     static func hide(_ w: UIWindow) {
         guard window === w else { return }
         UIView.animate(withDuration: 0.3, animations: { w.alpha = 0 }, completion: { _ in w.isHidden = true; if window === w { window = nil } })
+    }
+}
+
+// 저장·불러오기 메뉴(노트20 레트로아크 빠른 메뉴 「상태 저장」과 같게: 상태 슬롯 ◀▶ · 상태 저장 · 상태 불러오기, 12/8 대표)
+// 프로비넌스엔 번호 칸이 없어서, 게임마다 「슬롯 번호 → 저장 id」 를 따로 기억한다. 같은 슬롯에 다시 저장하면 그 슬롯의 예전 저장은 지운다(덮어쓰기).
+final class ArcadeSaveMenu: UIView, ArcadePadTarget {
+    let e: PVEmulatorViewController
+    var slot: Int
+    var row = 1
+    var onClose: ((Int) -> Void)?
+    let card = UIView(), title = UILabel(), shot = UIImageView(), info = UILabel()
+    var rows: [UILabel] = []
+    let items = ["상태 슬롯", "상태 저장", "상태 불러오기", "게임으로 돌아가기"]
+    var busy = false
+    init(emulator: PVEmulatorViewController, slot: Int) {
+        e = emulator; self.slot = slot
+        super.init(frame: emulator.view.bounds)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    var mapKey: String { return "arcade.slots." + e.game.md5Hash.uppercased() }
+    func state(_ n: Int) -> PVSaveState? {
+        guard let id = (UserDefaults.standard.dictionary(forKey: mapKey) as? [String: String])?[String(n)] else { return nil }
+        return e.game.saveStates.filter("id == %@", id).first
+    }
+    func setState(_ n: Int, _ id: String) {
+        var m = (UserDefaults.standard.dictionary(forKey: mapKey) as? [String: String]) ?? [:]
+        m[String(n)] = id
+        UserDefaults.standard.set(m, forKey: mapKey)
+    }
+    func open() {
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backgroundColor = UIColor(white: 0, alpha: 0.6)
+        e.core.setPauseEmulation(true)
+        let w: CGFloat = 640, h: CGFloat = 330
+        card.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+        card.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        card.backgroundColor = UIColor(white: 0.08, alpha: 0.96)
+        card.layer.cornerRadius = 18
+        card.layer.borderWidth = 2
+        card.layer.borderColor = UIColor(white: 1, alpha: 0.8).cgColor
+        addSubview(card)
+        title.text = "상태 저장 / 불러오기"
+        title.font = UIFont.boldSystemFont(ofSize: 22)
+        title.textColor = ArcadeLayout.gold
+        title.frame = CGRect(x: 24, y: 16, width: 360, height: 30)
+        card.addSubview(title)
+        for (i, _) in items.enumerated() {
+            let l = UILabel()
+            l.font = UIFont.systemFont(ofSize: 21)
+            l.frame = CGRect(x: 24, y: 64 + CGFloat(i) * 52, width: 300, height: 44)
+            l.layer.cornerRadius = 10
+            l.clipsToBounds = true
+            card.addSubview(l)
+            rows.append(l)
+        }
+        shot.frame = CGRect(x: 344, y: 64, width: 272, height: 204)
+        shot.contentMode = .scaleAspectFit      // 비율 그대로(한쪽만 늘리지 않음)
+        shot.backgroundColor = .black
+        shot.layer.cornerRadius = 8
+        shot.clipsToBounds = true
+        card.addSubview(shot)
+        info.frame = CGRect(x: 344, y: 272, width: 272, height: 24)
+        info.font = UIFont.systemFont(ofSize: 15)
+        info.textColor = UIColor(white: 0.8, alpha: 1)
+        info.textAlignment = .center
+        card.addSubview(info)
+        let hint = UILabel(frame: CGRect(x: 24, y: h - 34, width: w - 48, height: 22))
+        let p = ArcadePad.shared
+        hint.text = "▲▼ 고르기 · ◀▶ 슬롯 바꾸기 · \(p.name("a")) 확인 · \(p.name("b")) 돌아가기"
+        hint.font = UIFont.systemFont(ofSize: 14)
+        hint.textColor = UIColor(white: 0.7, alpha: 1)
+        card.addSubview(hint)
+        e.view.addSubview(self)
+        ArcadePad.shared.target = self
+        refresh()
+    }
+    func refresh() {
+        for (i, l) in rows.enumerated() {
+            l.text = "  " + (i == 0 ? "상태 슬롯   ◀  \(slot)  ▶" : items[i])
+            l.backgroundColor = i == row ? UIColor(white: 1, alpha: 0.9) : .clear
+            l.textColor = i == row ? .black : .white
+        }
+        if let st = state(slot) {
+            shot.image = st.image.flatMap { UIImage(contentsOfFile: $0.url.path) }
+            let f = DateFormatter(); f.dateFormat = "M월 d일 HH:mm"
+            info.text = "슬롯 \(slot) · " + f.string(from: st.date)
+        } else {
+            shot.image = nil
+            info.text = "슬롯 \(slot) · 비어 있음"
+        }
+    }
+    func close(resume: Bool = true) {
+        if ArcadePad.shared.target === self { ArcadePad.shared.target = nil }
+        removeFromSuperview()
+        if resume { e.core.setPauseEmulation(false) }
+        onClose?(slot)
+    }
+    func pad(_ b: PadButton) {
+        guard !busy else { return }
+        switch b {
+        case .up: row = (row + rows.count - 1) % rows.count; refresh()
+        case .down: row = (row + 1) % rows.count; refresh()
+        case .left: slot = max(0, slot - 1); refresh()
+        case .right: slot = min(9, slot + 1); refresh()
+        case .b, .menu: close()
+        case .a:
+            switch row {
+            case 1: save()
+            case 2: load()
+            case 3: close()
+            default: break
+            }
+        default: break
+        }
+    }
+    func save() {
+        busy = true
+        let n = slot
+        let old = state(n)
+        // 메뉴가 찍히지 않게 잠깐 숨기고 게임 화면을 찍는다
+        isHidden = true
+        let pic = e.captureScreenshot()
+        isHidden = false
+        e.createNewSaveState(auto: false, screenshot: pic) { [weak self] r in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.busy = false
+                guard case .success = r, let st = self.e.game.saveStates.sorted(byKeyPath: "date", ascending: false).first(where: { !$0.isAutosave }) else {
+                    BLEPad.toast(self.e, "저장 못 함"); return
+                }
+                if let o = old, o.id != st.id { try? PVSaveState.delete(o) }
+                self.setState(n, st.id)
+                self.close()
+                BLEPad.toast(self.e, "슬롯 \(n)에 저장했습니다")
+            }
+        }
+    }
+    func load() {
+        guard let st = state(slot) else { BLEPad.toast(e, "슬롯 \(slot) 비어 있음"); return }
+        let n = slot
+        close(resume: false)
+        e.loadSaveState(st)       // 불러오면 프로비넌스가 게임을 다시 돌린다
+        BLEPad.toast(e, "슬롯 \(n)에서 불러왔습니다")
     }
 }
 
