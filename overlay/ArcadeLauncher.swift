@@ -2544,6 +2544,7 @@ final class BLEPad {
                                                  "rup": .zoomIn, "rdown": .zoomOut, "rleft": .rotL, "rright": .rotR]
     // 게임: 화면의 가상 패드(PVControllerViewController)를 대신 눌러 준다 — iCade 설정은 iOS 12 에서 앱을 꺼뜨려 쓰지 않는다(12/8)
     var dirs = Set<String>()
+    var lastDir: JSDPadDirection = .none
     var pressedButtons: [String: JSButton] = [:]
 
     func emit(_ n: String, _ down: Bool) {
@@ -2561,7 +2562,10 @@ final class BLEPad {
             var dir: JSDPadDirection = .none
             if u && l { dir = .upLeft } else if u && r { dir = .upRight } else if dn && l { dir = .downLeft } else if dn && r { dir = .downRight }
             else if u { dir = .up } else if dn { dir = .down } else if l { dir = .left } else if r { dir = .right }
-            if dir == .none { d.dPad(pad, didRelease: .none) } else { d.dPad(pad, didPress: dir) }
+            // 뗄 때 「.none」을 보내면 프로비넌스(SNES 등)는 아무것도 떼지 않는다(case .none: break) → 방향이 계속 눌린 채 남아
+            // 핸들이 꺾인 채로 있고, 다시 눌러도 새로 누른 것으로 안 쳐서 캐릭터 고르기에서 칸이 안 넘어갔다(12/8). 직전 방향을 정확히 뗀다.
+            if dir == .none { if lastDir != .none { d.dPad(pad, didRelease: lastDir) } } else { d.dPad(pad, didPress: dir) }
+            lastDir = dir
         case "+", "-", "L3", "R3":
             guard let ss = vc as? StartSelectDelegate else { return }
             switch (n, down) {
