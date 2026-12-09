@@ -2427,10 +2427,10 @@ final class BLEPad {
         for i in 0..<4 {
             let v = stickVal[i], (neg, pos) = names[i]
             let was = stickOn[i]
-            let raw = v <= -90 ? -1 : (v >= 90 ? 1 : (abs(v) < 40 ? 0 : was))   // 40~90 사이는 앞 상태 유지(떨림 막기)
+            let raw = v <= -50 ? -1 : (v >= 50 ? 1 : (abs(v) < 30 ? 0 : was))   // 12/10: 가운데를 새로 맞춘 뒤 떨림 ±12 안쪽 → 50 이면 누름·30 아래면 뗌(대표 「반응속도가 좀 느린데」)
             if stickFresh[i] {
                 if raw == stickCand[i] { stickRun[i] += 1 } else { stickCand[i] = raw; stickRun[i] = 1 }
-                if stickCand[i] != was && stickRun[i] >= (stickCand[i] == 0 ? 2 : 4) {
+                if stickCand[i] != was && stickRun[i] >= 2 {   // 12/10: 누름도 2꾸러미(약 0.03초)로
                     stickOn[i] = stickCand[i]
                     if i < 2 { HIDProbe.add("왼쪽 스틱 \(i == 0 ? "좌우" : "위아래") → \(stickOn[i]) (값 \(v), 연속 \(stickRun[i]))") }
                 }
