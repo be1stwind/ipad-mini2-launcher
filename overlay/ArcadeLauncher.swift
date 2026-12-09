@@ -438,7 +438,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         view.addSubview(countLabel)
         menuButton.setTitle("☰", for: .normal)
         menuButton.titleLabel?.font = UIFont.systemFont(ofSize: 22)
-        menuButton.addTarget(self, action: #selector(openOriginal), for: .touchUpInside)
+        menuButton.addTarget(self, action: #selector(openMenu), for: .touchUpInside)
         let hidPress = UILongPressGestureRecognizer(target: self, action: #selector(openHIDTest(_:)))
         hidPress.minimumPressDuration = 1.5
         menuButton.addGestureRecognizer(hidPress)
@@ -513,7 +513,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         view.addSubview(rbBadge)
         playBadge.dark = true
         playButton.addSubview(playBadge)
-        emptyLabel.text = "아직 게임이 없습니다.\n오른쪽 위 ☰ 를 눌러 원래 화면에서 게임을 넣어 주세요."
+        emptyLabel.text = "아직 게임이 없습니다.\n오른쪽 위 ☰ → 「프로비넌스 원래 화면」에서 게임을 넣어 주세요."
         emptyLabel.textColor = .white
         emptyLabel.font = UIFont.systemFont(ofSize: 20)
         emptyLabel.numberOfLines = 0
@@ -668,7 +668,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         }
         let empty = entries.isEmpty
         emptyLabel.isHidden = !empty
-        emptyLabel.text = favOnly ? "이 기종에는 즐겨찾기한 게임이 없습니다.\n「즐겨찾기」를 길게 누르거나 패드 \(ArcadePad.shared.name("b")) 로 전체 보기" : "아직 게임이 없습니다.\n오른쪽 위 ☰ 를 눌러 원래 화면에서 게임을 넣어 주세요."
+        emptyLabel.text = favOnly ? "이 기종에는 즐겨찾기한 게임이 없습니다.\n「즐겨찾기」를 길게 누르거나 패드 \(ArcadePad.shared.name("b")) 로 전체 보기" : "아직 게임이 없습니다.\n오른쪽 위 ☰ → 「프로비넌스 원래 화면」에서 게임을 넣어 주세요."
         for v in [playButton, packButton, favButton, titleLabel, lineLabel, descLabel, logoView] as [UIView] { v.isHidden = empty }
         hintLabel.isHidden = (empty && !favOnly) || ArcadePad.shared.connected
         hintBar.isHidden = (empty && !favOnly) || !ArcadePad.shared.connected
@@ -825,6 +825,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     func pad(_ b: PadButton) {
+        if let p = panel { p.pad(b); return }
         if let c = chooser { c.pad(b); return }
         if let iv = sceneInsert {
             if b == .b { iv.cancel() } else if b == .a { iv.go() }
@@ -841,9 +842,45 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         case .b: toggleFavOnly()
         case .lb: if tabs.count > 1 { switchTab((tabIndex + tabs.count - 1) % tabs.count) }
         case .rb: if tabs.count > 1 { switchTab((tabIndex + 1) % tabs.count) }
-        case .menu: openOriginal()
+        case .menu: openMenu()
         default: break
         }
+    }
+
+    // 오락실 메뉴(12/9 v2.24): 세이브 동기화 · 패드 시험·보정 · 프로비넌스 원래 화면
+    weak var panel: ArcadePanel?
+    var sync: ArcadeSync?
+    @objc func openMenu() {
+        guard panel == nil, chooser == nil, sceneInsert == nil, !launching, presentedViewController == nil else { return }
+        let p = ArcadePanel(in: view)
+        panel = p
+        p.onClosed = { [weak self] in self?.updateHint() }
+        p.show("오락실 메뉴", "", [
+            ("세이브 동기화 (노트20·안드로원)", { [weak self, weak p] in p?.close(); self?.openSync() }),
+            ("패드 시험·보정", { [weak self, weak p] in p?.close(); self?.presentHIDTest() }),
+            ("프로비넌스 원래 화면", { [weak self, weak p] in p?.close(); self?.openOriginal() }),
+            ("닫기", { [weak p] in p?.close() })], back: { [weak p] in p?.close() })
+    }
+    func openSync() {
+        guard sync == nil else { return }
+        var games: [PVGame] = []
+        var title = ""
+        if entries.indices.contains(current) {
+            let e = entries[current]
+            games = e.members.isEmpty ? [e.game] : e.members.map { $0.game }
+            title = e.title
+        }
+        let s = ArcadeSync(host: view, current: games, title: title)
+        sync = s
+        panel = s.panel
+        s.panel.onClosed = { [weak self] in self?.sync = nil; self?.updateHint() }
+        s.start()
+    }
+    func presentHIDTest() {
+        guard presentedViewController == nil else { return }
+        let vc = ArcadeHIDTestViewController()
+        vc.modalPresentationStyle = .fullScreen
+        present(vc, animated: true, completion: nil)
     }
 
     @objc func tabTapped(_ b: UIButton) { switchTab(b.tag) }
@@ -881,10 +918,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     // ☰ 를 1.5초 누르면: 블루투스·입력 기기 시험 화면(패드 신호를 앱이 직접 읽을 수 있는지)
     @objc func openHIDTest(_ g: UILongPressGestureRecognizer) {
-        guard g.state == .began, presentedViewController == nil else { return }
-        let vc = ArcadeHIDTestViewController()
-        vc.modalPresentationStyle = .fullScreen
-        present(vc, animated: true, completion: nil)
+        guard g.state == .began, panel == nil else { return }
+        presentHIDTest()
     }
 
     @objc func openOriginal() {
@@ -3016,8 +3051,9 @@ final class ArcadeHIDTestViewController: UIViewController {
             b.setTitle(t, for: .normal)
             b.titleLabel?.font = UIFont.boldSystemFont(ofSize: 15)
             b.titleLabel?.adjustsFontSizeToFitWidth = true
-            b.backgroundColor = UIColor(white: 0.2, alpha: 1)
-            b.layer.cornerRadius = 10
+            b.backgroundColor = ArcadeUI.idle
+            b.setTitleColor(.white, for: .normal)
+            b.layer.cornerRadius = 14
             b.tag = i
             b.addTarget(self, action: #selector(tap(_:)), for: .touchUpInside)
             view.addSubview(b)
@@ -3065,18 +3101,14 @@ final class ArcadeChooserView: UIView {
         let panel = UIView(frame: CGRect(x: 0, y: 0, width: max(total + 80, 520), height: 260))
         panel.center = CGPoint(x: bounds.midX, y: bounds.midY)
         panel.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
-        panel.backgroundColor = ArcadeLayout.ink
-        panel.layer.cornerRadius = 18
-        panel.layer.borderColor = UIColor(white: 1, alpha: 0.85).cgColor
-        panel.layer.borderWidth = 2
+        ArcadeUI.styleCard(panel)
         addSubview(panel)
         self.panel = panel
         let t = UILabel(frame: CGRect(x: 20, y: 18, width: panel.bounds.width - 40, height: 70))
         t.text = title
         t.numberOfLines = 2
         t.textAlignment = .center
-        t.textColor = .white
-        t.font = UIFont.boldSystemFont(ofSize: 22)
+        ArcadeUI.styleTitle(t)
         t.adjustsFontSizeToFitWidth = true
         t.minimumScaleFactor = 0.6
         panel.addSubview(t)
@@ -3093,23 +3125,21 @@ final class ArcadeChooserView: UIView {
             buttons.append(b)
             x += bw + gap
         }
-        let hint = UILabel(frame: CGRect(x: 20, y: 196, width: panel.bounds.width - 40, height: 40))
-        hint.text = padNames.map { "◀\u{FE0E}▶\u{FE0E} 고르기 · \($0.0) 시작 · \($0.1) 닫기" } ?? "누르면 시작 · 바깥을 누르면 닫기"
+        let hint = UILabel(frame: CGRect(x: 28, y: 206, width: panel.bounds.width - 56, height: 30))
         hint.textAlignment = .center
-        hint.textColor = UIColor(white: 0.75, alpha: 1)
-        hint.font = UIFont.systemFont(ofSize: 17)
+        hint.textColor = ArcadeUI.sub
+        hint.font = UIFont.systemFont(ofSize: 15)
         panel.addSubview(hint)
+        let bar = ArcadeHintBar(frame: hint.frame)
+        panel.addSubview(bar)
+        ArcadeUI.hint(bar, hint, pad: [("◀\u{FE0E}▶\u{FE0E}", "고르기"), (padNames?.0 ?? "A", "시작")], back: "닫기", touch: "누르면 시작 · 바깥을 누르면 닫기")
         paint()
     }
     required init?(coder: NSCoder) { fatalError() }
 
     func paint() {
         for (i, b) in buttons.enumerated() {
-            let on = i == focus
-            b.backgroundColor = on ? ArcadeLayout.green : UIColor(white: 0.18, alpha: 1)
-            b.setTitleColor(on ? .black : .white, for: .normal)
-            b.layer.borderWidth = on ? 3 : 0
-            b.layer.borderColor = UIColor.white.cgColor
+            ArcadeUI.paint(b, on: i == focus)
         }
     }
 
@@ -3291,21 +3321,17 @@ final class ArcadeSaveMenu: UIView, ArcadePadTarget {
         let w: CGFloat = 640, h: CGFloat = 330
         card.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
         card.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
-        card.backgroundColor = UIColor(white: 0.08, alpha: 0.96)
-        card.layer.cornerRadius = 18
-        card.layer.borderWidth = 2
-        card.layer.borderColor = UIColor(white: 1, alpha: 0.8).cgColor
+        ArcadeUI.styleCard(card)
         addSubview(card)
         title.text = "상태 저장 / 불러오기"
-        title.font = UIFont.boldSystemFont(ofSize: 22)
-        title.textColor = ArcadeLayout.gold
-        title.frame = CGRect(x: 24, y: 16, width: 360, height: 30)
+        ArcadeUI.styleTitle(title)
+        title.frame = CGRect(x: 24, y: 16, width: 360, height: 32)
         card.addSubview(title)
         for (i, _) in items.enumerated() {
             let l = UILabel()
-            l.font = UIFont.systemFont(ofSize: 21)
-            l.frame = CGRect(x: 24, y: 64 + CGFloat(i) * 52, width: 300, height: 44)
-            l.layer.cornerRadius = 10
+            l.font = UIFont.boldSystemFont(ofSize: 20)
+            l.frame = CGRect(x: 24, y: 62 + CGFloat(i) * 52, width: 300, height: 44)
+            l.layer.cornerRadius = 12
             l.clipsToBounds = true
             card.addSubview(l)
             rows.append(l)
@@ -3321,12 +3347,15 @@ final class ArcadeSaveMenu: UIView, ArcadePadTarget {
         info.textColor = UIColor(white: 0.8, alpha: 1)
         info.textAlignment = .center
         card.addSubview(info)
-        let hint = UILabel(frame: CGRect(x: 24, y: h - 34, width: w - 48, height: 22))
+        let hint = UILabel(frame: CGRect(x: 24, y: h - 40, width: w - 48, height: 30))
         let p = ArcadePad.shared
-        hint.text = "▲▼ 고르기 · ◀\u{FE0E}▶\u{FE0E} 슬롯 바꾸기 · \(p.name("a")) 확인 · \(p.name("b")) 돌아가기"
-        hint.font = UIFont.systemFont(ofSize: 14)
-        hint.textColor = UIColor(white: 0.7, alpha: 1)
+        hint.font = UIFont.systemFont(ofSize: 15)
+        hint.textColor = ArcadeUI.sub
         card.addSubview(hint)
+        let bar = ArcadeHintBar(frame: hint.frame)
+        card.addSubview(bar)
+        bar.isHidden = true; hint.isHidden = true
+        if p.connected { bar.isHidden = false; bar.set(left: (p.name("b"), "돌아가기"), right: [("▲▼", "고르기"), ("◀\u{FE0E}▶\u{FE0E}", "슬롯"), (p.name("a"), "확인")]) }
         e.view.addSubview(self)
         ArcadePad.shared.target = self
         refresh()
@@ -3334,8 +3363,7 @@ final class ArcadeSaveMenu: UIView, ArcadePadTarget {
     func refresh() {
         for (i, l) in rows.enumerated() {
             l.text = "  " + (i == 0 ? "상태 슬롯   ◀\u{FE0E}  \(slot)  ▶\u{FE0E}" : items[i])
-            l.backgroundColor = i == row ? UIColor(white: 1, alpha: 0.9) : .clear
-            l.textColor = i == row ? .black : .white
+            ArcadeUI.paint(l, on: i == row)
         }
         if let st = state(slot) {
             shot.image = st.image.flatMap { UIImage(contentsOfFile: $0.url.path) }
@@ -3509,5 +3537,900 @@ enum ArcadeFavs {
         var s = all; let k = g.md5Hash.uppercased()
         if s.contains(k) { s.remove(k) } else { s.insert(k) }
         UserDefaults.standard.set(Array(s), forKey: key)
+    }
+}
+
+// MARK: - 세이브 동기화 바탕(EMUSYNC1 손님) — 통신·지문. 맥에서도 시험할 수 있게 UIKit 을 쓰지 않는다(12/9 말끔이 v2.24)
+// 규칙 원본: 드라이브 23_스마트폰모딩/아이패드미니2/98_AI저장소/2026-12/261209_스마트폰모딩_기기세이브동기화_규칙.md
+
+enum ArcadeMD5 {
+    static let s: [UInt32] = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+                              5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+                              4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+                              6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21]
+    static let k: [UInt32] = (0..<64).map { UInt32(abs(sin(Double($0 + 1))) * 4294967296.0) }
+
+    static func hex(_ data: Data) -> String {
+        var a0: UInt32 = 0x67452301, b0: UInt32 = 0xefcdab89, c0: UInt32 = 0x98badcfe, d0: UInt32 = 0x10325476
+        var msg = [UInt8](data)
+        let bits = UInt64(msg.count) &* 8
+        msg.append(0x80)
+        while msg.count % 64 != 56 { msg.append(0) }
+        for i in 0..<8 { msg.append(UInt8(truncatingIfNeeded: bits >> UInt64(8 * i))) }
+        var m = [UInt32](repeating: 0, count: 16)
+        var chunk = 0
+        while chunk < msg.count {
+            for i in 0..<16 {
+                let j = chunk + i * 4
+                m[i] = UInt32(msg[j]) | (UInt32(msg[j + 1]) << 8) | (UInt32(msg[j + 2]) << 16) | (UInt32(msg[j + 3]) << 24)
+            }
+            var a = a0, b = b0, c = c0, d = d0
+            for i in 0..<64 {
+                var f: UInt32
+                var g: Int
+                switch i {
+                case 0..<16: f = (b & c) | (~b & d); g = i
+                case 16..<32: f = (d & b) | (~d & c); g = (5 * i + 1) % 16
+                case 32..<48: f = b ^ c ^ d; g = (3 * i + 5) % 16
+                default: f = c ^ (b | ~d); g = (7 * i) % 16
+                }
+                f = f &+ a &+ k[i] &+ m[g]
+                a = d; d = c; c = b
+                b = b &+ ((f << s[i]) | (f >> (32 - s[i])))
+            }
+            a0 = a0 &+ a; b0 = b0 &+ b; c0 = c0 &+ c; d0 = d0 &+ d
+            chunk += 64
+        }
+        var out = ""
+        for v in [a0, b0, c0, d0] {
+            for i in 0..<4 { out += String(format: "%02x", Int((v >> UInt32(8 * i)) & 0xff)) }
+        }
+        return out
+    }
+
+    // 규칙 4절: 끝의 0xFF 를 모두 뗀 나머지의 md5. 빈 세이브 = 0바이트이거나 전부 0xFF
+    static func trimmed(_ d: Data) -> Data {
+        var n = d.count
+        while n > 0 && d[d.startIndex + n - 1] == 0xFF { n -= 1 }
+        return d.prefix(n)
+    }
+    static func save(_ d: Data) -> (md5: String, empty: Bool) {
+        let t = trimmed(d)
+        return (hex(t), t.isEmpty)
+    }
+}
+
+struct EmuReply {
+    let status: Int
+    let headers: [String: String]
+    let body: Data
+    var text: String { return String(data: body, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+}
+
+enum EmuNet {
+    static let port: UInt16 = 47401
+
+    static func sockaddrFor(_ host: String, _ port: UInt16) -> sockaddr_in? {
+        var a = sockaddr_in()
+        a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        a.sin_family = sa_family_t(AF_INET)
+        a.sin_port = port.bigEndian
+        guard inet_pton(AF_INET, host, &a.sin_addr) == 1 else { return nil }
+        return a
+    }
+
+    static func setTimeout(_ fd: Int32, _ sec: Double) {
+        var tv = timeval(tv_sec: Int(sec), tv_usec: Int32((sec - Double(Int(sec))) * 1_000_000))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    // 연결 시간 제한(ms) 안에 붙으면 fd, 아니면 nil
+    static func connectTCP(_ host: String, _ port: UInt16, timeoutMs: Int32) -> Int32? {
+        guard var addr = sockaddrFor(host, port) else { return nil }
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        let fl = fcntl(fd, F_GETFL, 0)
+        _ = fcntl(fd, F_SETFL, fl | O_NONBLOCK)
+        let r = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        if r != 0 {
+            guard errno == EINPROGRESS else { Darwin.close(fd); return nil }
+            var p = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            guard Darwin.poll(&p, 1, timeoutMs) == 1 else { Darwin.close(fd); return nil }
+            var err: Int32 = 0
+            var len = socklen_t(MemoryLayout<Int32>.size)
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
+            guard err == 0 else { Darwin.close(fd); return nil }
+        }
+        _ = fcntl(fd, F_SETFL, fl & ~O_NONBLOCK)
+        return fd
+    }
+
+    static func enc(_ s: String) -> String {
+        var ok = CharacterSet.alphanumerics
+        ok.insert(charactersIn: "-._~")
+        return s.addingPercentEncoding(withAllowedCharacters: ok) ?? s
+    }
+
+    // HTTP/1.0 한 번(요청마다 연결 하나). 연결 4초·읽기 20초. 실패 = 한국어 한 줄
+    static func http(_ host: String, _ port: UInt16, _ method: String, _ path: String, code: String?, body: Data? = nil) -> Result<EmuReply, EmuError> {
+        guard let fd = connectTCP(host, port, timeoutMs: 4000) else { return .failure(EmuError("\(host) 에 연결 못 함")) }
+        defer { Darwin.close(fd) }
+        setTimeout(fd, 20)
+        var head = "\(method) \(path) HTTP/1.0\r\nHost: \(host):\(port)\r\nConnection: close\r\n"
+        if let c = code { head += "X-Code: \(c)\r\n" }
+        if let b = body { head += "Content-Type: application/octet-stream\r\nContent-Length: \(b.count)\r\n" }
+        head += "\r\n"
+        var out = Data(head.utf8)
+        if let b = body { out.append(b) }
+        var sent = 0
+        while sent < out.count {
+            let n = out.withUnsafeBytes { (p: UnsafeRawBufferPointer) -> Int in
+                Darwin.send(fd, p.baseAddress!.advanced(by: sent), out.count - sent, 0)
+            }
+            if n <= 0 { return .failure(EmuError("보내다 끊김")) }
+            sent += n
+        }
+        var got = Data()
+        var buf = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let n = Darwin.recv(fd, &buf, buf.count, 0)
+            if n < 0 { return .failure(EmuError("받다 끊김(시간 초과)")) }
+            if n == 0 { break }
+            got.append(contentsOf: buf[0..<n])
+            if got.count > 6 * 1024 * 1024 { return .failure(EmuError("응답이 너무 큼")) }
+        }
+        guard let sep = got.range(of: Data("\r\n\r\n".utf8)) else { return .failure(EmuError("응답이 덜 옴")) }
+        let headText = String(data: got.subdata(in: 0..<sep.lowerBound), encoding: .utf8) ?? ""
+        let payload = got.subdata(in: sep.upperBound..<got.count)
+        var lines = headText.components(separatedBy: "\r\n")
+        let first = lines.isEmpty ? "" : lines.removeFirst()
+        let parts = first.split(separator: " ")
+        let status = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
+        var h: [String: String] = [:]
+        for l in lines {
+            guard let c = l.firstIndex(of: ":") else { continue }
+            h[l[..<c].lowercased()] = l[l.index(after: c)...].trimmingCharacters(in: .whitespaces)
+        }
+        if let cl = h["content-length"], let want = Int(cl), want != payload.count { return .failure(EmuError("덜 왔음(\(payload.count)/\(want)바이트)")) }
+        return .success(EmuReply(status: status, headers: h, body: payload))
+    }
+
+    // 와이파이(en0) IPv4 주소와 방송 주소
+    static func wifi() -> (ip: String, broadcast: String)? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return nil }
+        defer { freeifaddrs(list) }
+        var p = list
+        var found: (String, String)?
+        while let c = p {
+            let i = c.pointee
+            let name = String(cString: i.ifa_name)
+            if name.hasPrefix("en"), let a = i.ifa_addr, a.pointee.sa_family == sa_family_t(AF_INET), let m = i.ifa_netmask, found == nil || name == "en0" {
+                let ip = a.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                let mask = m.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                let bc = in_addr(s_addr: ip.s_addr | ~mask.s_addr)
+                found = (String(cString: inet_ntoa(ip)), String(cString: inet_ntoa(bc)))
+            }
+            p = i.ifa_next
+        }
+        return found
+    }
+
+    // 2) UDP 방송 「EMUSYNC1?」 → 「EMUSYNC1!\t이름\t포트」
+    static func discoverUDP(wait: Double = 2.5) -> (host: String, port: UInt16, name: String)? {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, socklen_t(MemoryLayout<Int32>.size))
+        setTimeout(fd, 0.3)
+        let q = Array("EMUSYNC1?".utf8)
+        var targets = ["255.255.255.255"]
+        if let w = wifi() { targets.append(w.broadcast) }
+        for t in targets {
+            guard var a = sockaddrFor(t, port) else { continue }
+            _ = withUnsafePointer(to: &a) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(fd, q, q.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+        }
+        let end = Date().addingTimeInterval(wait)
+        var buf = [UInt8](repeating: 0, count: 1024)
+        while Date() < end {
+            var from = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = withUnsafeMutablePointer(to: &from) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buf, buf.count, 0, $0, &len) }
+            }
+            guard n > 0, let s = String(bytes: buf[0..<n], encoding: .utf8), s.hasPrefix("EMUSYNC1!") else { continue }
+            let f = s.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\t")
+            let host = String(cString: inet_ntoa(from.sin_addr))
+            return (host, f.count > 2 ? UInt16(f[2]) ?? port : port, f.count > 1 ? f[1] : "상대")
+        }
+        return nil
+    }
+
+    // 3) 같은 /24 망 1~254 를 TCP 47401 로 두드림(24개 동시, 연결 350ms) → 열린 곳 /hello 확인
+    static func scan(stop: @escaping () -> Bool) -> (host: String, name: String)? {
+        guard let w = wifi() else { return nil }
+        let p = w.ip.split(separator: ".")
+        guard p.count == 4 else { return nil }
+        let base = p[0...2].joined(separator: ".")
+        let gate = DispatchSemaphore(value: 24)
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var open: [String] = []
+        for i in 1...254 {
+            let h = "\(base).\(i)"
+            if h == w.ip { continue }
+            gate.wait()
+            if stop() { gate.signal(); break }
+            lock.lock(); let done = !open.isEmpty; lock.unlock()
+            if done { gate.signal(); break }
+            group.enter()
+            DispatchQueue.global().async {
+                if let fd = connectTCP(h, port, timeoutMs: 350) { Darwin.close(fd); lock.lock(); open.append(h); lock.unlock() }
+                gate.signal(); group.leave()
+            }
+        }
+        group.wait()
+        for h in open {
+            if let r = hello(h, port) { return (h, r.name) }
+        }
+        return nil
+    }
+
+    // GET /hello → 「EMUSYNC1\t이름\t집중 게임」
+    static func hello(_ host: String, _ port: UInt16) -> (name: String, focus: String)? {
+        guard case .success(let r) = http(host, port, "GET", "/hello", code: nil), r.status == 200 else { return nil }
+        let f = r.text.components(separatedBy: "\t")
+        guard f.first == "EMUSYNC1" else { return nil }
+        return (f.count > 1 && !f[1].isEmpty ? f[1] : "상대", f.count > 2 ? f[2] : "")
+    }
+}
+
+struct EmuError: Error {
+    let text: String
+    init(_ t: String) { text = t }
+}
+
+// MARK: 짝짓기·판단(규칙 5절) — 손님 쪽이 다 정한다
+
+struct EmuSave { let size: Int; let md5: String; let mtime: Double; let empty: Bool }
+
+struct EmuMine {
+    let dir: String
+    let stem: String
+    let title: String
+    var save: EmuSave?
+}
+
+enum EmuAct { case send, recv, same, conflict, noRom }
+
+struct EmuItem {
+    let dir: String
+    let my: String       // 이 기기 롬 이름(없으면 빈 칸 = 이 기기에 롬 없음)
+    let their: String    // 상대 롬 이름(없으면 빈 칸 = 상대에 롬 없음)
+    let title: String
+    let mine: EmuSave?
+    let theirs: EmuSave?
+    var act: EmuAct
+    var key: String { return "\(dir)/\(my)=\(their)" }
+}
+
+enum EmuPlan {
+    static let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-. ()+'&,![]")
+    static func validName(_ s: String) -> Bool {
+        return !s.isEmpty && s.count <= 150 && s.unicodeScalars.allSatisfy { allowed.contains($0) }
+    }
+
+    // /list 읽기: S = 세이브, R = 롬
+    static func parseList(_ text: String) -> (saves: [String: [String: EmuSave]], roms: [String: Set<String>]) {
+        var saves: [String: [String: EmuSave]] = [:]
+        var roms: [String: Set<String>] = [:]
+        for line in text.components(separatedBy: "\n") {
+            let f = line.trimmingCharacters(in: CharacterSet(charactersIn: "\r")).components(separatedBy: "\t")
+            if f.count >= 7, f[0] == "S" {
+                saves[f[1], default: [:]][f[2]] = EmuSave(size: Int(f[3]) ?? 0, md5: f[4].lowercased(), mtime: Double(f[5]) ?? 0, empty: f[6] == "1")
+            } else if f.count >= 3, f[0] == "R" {
+                roms[f[1], default: []].insert(f[2])
+            }
+        }
+        return (saves, roms)
+    }
+
+    // 빈 세이브는 맞춘 기록이 없으면 「없음」으로 본다
+    static func real(_ s: EmuSave?, recorded: String?) -> EmuSave? {
+        guard let s = s else { return nil }
+        if s.empty && recorded != s.md5 { return nil }
+        return s
+    }
+
+    // push = 「보내는 쪽」(이 기기 세이브로 상대를 덮음), 아니면 「서로 맞추기」
+    static func build(mine: [EmuMine], listText: String, push: Bool, aliases: [[String]], state: [String: String], only: Set<String>?) -> [EmuItem] {
+        let (saves, roms) = parseList(listText)
+        var used: [String: Set<String>] = [:]
+        var out: [EmuItem] = []
+        func names(_ dir: String) -> Set<String> { return roms[dir, default: []].union(saves[dir, default: [:]].keys) }
+        for m in mine where validName(m.stem) {
+            if let o = only, !o.contains("\(m.dir)/\(m.stem)") { continue }
+            let have = names(m.dir)
+            var their = ""
+            if have.contains(m.stem) { their = m.stem }
+            else {
+                for g in aliases where g.contains(m.stem) {
+                    if let a = g.first(where: { $0 != m.stem && have.contains($0) && !(used[m.dir]?.contains($0) ?? false) }) { their = a; break }
+                }
+            }
+            if !their.isEmpty { used[m.dir, default: []].insert(their) }
+            let key = "\(m.dir)/\(m.stem)=\(their)"
+            let rec = state[key]
+            let a = real(m.save, recorded: rec)
+            let theirRom = !their.isEmpty && roms[m.dir, default: []].contains(their)
+            let b = their.isEmpty ? nil : real(saves[m.dir]?[their], recorded: rec)
+            if a == nil && b == nil { continue }
+            var act: EmuAct
+            if let x = a, let y = b, x.md5 == y.md5 { act = .same }
+            else if push {
+                guard a != nil else { continue }
+                act = theirRom ? .send : .noRom
+            } else if a == nil { act = .recv }
+            else if b == nil { act = theirRom ? .send : .noRom }
+            else if b!.md5 == rec { act = .send }
+            else if a!.md5 == rec { act = .recv }
+            else { act = .conflict }
+            out.append(EmuItem(dir: m.dir, my: m.stem, their: their, title: m.title, mine: a, theirs: b, act: act))
+        }
+        // 상대에만 세이브가 있고 이 기기에 롬이 없는 것 = 롬 없어 건너뜀(이 게임만일 땐 안 셈)
+        if only == nil && !push {
+            for (dir, ss) in saves {
+                for (stem, s) in ss where !s.empty && !(used[dir]?.contains(stem) ?? false) {
+                    if mine.contains(where: { $0.dir == dir && $0.stem == stem }) { continue }
+                    out.append(EmuItem(dir: dir, my: "", their: stem, title: stem, mine: nil, theirs: s, act: .noRom))
+                }
+            }
+        }
+        return out
+    }
+
+    // 덮어쓸 때 원래 크기에 맞춤: 끝 0xFF 뗀 길이가 원래 크기 이하면 0xFF 로 채움
+    static func fit(_ data: Data, toSize orig: Int?) -> Data {
+        guard let o = orig else { return data }
+        let t = ArcadeMD5.trimmed(data)
+        guard t.count <= o else { return data }
+        var d = Data(t)
+        d.append(Data(repeating: 0xFF, count: o - t.count))
+        return d
+    }
+}
+
+// MARK: - 공통 꾸밈(12/9 대표 「인터페이스 디자인도 다 통일시켜줘」) — 모든 창이 같은 판·같은 고른 칸·같은 안내 줄
+// 판 = 검은 남색 + 흰 테두리 2 + 모서리 18, 제목 = 금색 굵게 24, 고른 칸 = 초록 + 검은 글씨 + 흰 테두리 3(시작 단추와 같음), 안 고른 칸 = 옅은 흰색 + 흰 글씨
+
+enum ArcadeUI {
+    static let card = UIColor(red: 0.05, green: 0.05, blue: 0.08, alpha: 0.97)
+    static let dim = UIColor(white: 0, alpha: 0.72)
+    static let idle = UIColor(white: 1, alpha: 0.12)
+    static let sub = UIColor(white: 0.78, alpha: 1)
+    static let radius: CGFloat = 18
+
+    static func styleCard(_ v: UIView) {
+        v.backgroundColor = card
+        v.layer.cornerRadius = radius
+        v.layer.borderWidth = 2
+        v.layer.borderColor = UIColor(white: 1, alpha: 0.85).cgColor
+    }
+    static func styleTitle(_ l: UILabel) {
+        l.font = UIFont.boldSystemFont(ofSize: 24)
+        l.textColor = ArcadeLayout.gold
+    }
+    static func paint(_ v: UIView, on: Bool) {
+        v.backgroundColor = on ? ArcadeLayout.green : idle
+        v.layer.borderWidth = on ? 3 : 0
+        v.layer.borderColor = UIColor.white.cgColor
+        if let b = v as? UIButton { b.setTitleColor(on ? .black : .white, for: .normal) }
+        if let l = v as? UILabel { l.textColor = on ? .black : .white }
+    }
+    // 아래 안내 줄: 패드가 있으면 흰 단추 표시, 없으면 회색 글 한 줄
+    static func hint(_ bar: ArcadeHintBar, _ label: UILabel, pad: [(String, String)], back: String, touch: String) {
+        let p = ArcadePad.shared
+        if p.connected {
+            bar.isHidden = false; label.isHidden = true
+            bar.set(left: (p.name("b"), back), right: pad)
+        } else {
+            bar.isHidden = true; label.isHidden = false
+            label.text = touch
+        }
+    }
+}
+
+// 가운데 판 하나(메뉴·동기화·확인 창 공용). 칸은 한 줄(cols=1) 목록이나 바둑판(cols>1)
+final class ArcadePanel: UIView, ArcadePadTarget {
+    let card = UIView(), titleL = UILabel(), body = UITextView()
+    let hintBar = ArcadeHintBar(), hintL = UILabel()
+    var buttons: [UIButton] = []
+    var actions: [() -> Void] = []
+    var focus = 0, cols = 1
+    var onBack: (() -> Void)?
+    var onClosed: (() -> Void)?
+
+    init(in host: UIView) {
+        super.init(frame: host.bounds)
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backgroundColor = ArcadeUI.dim
+        ArcadeUI.styleCard(card)
+        card.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        addSubview(card)
+        ArcadeUI.styleTitle(titleL)
+        titleL.adjustsFontSizeToFitWidth = true
+        titleL.minimumScaleFactor = 0.6
+        card.addSubview(titleL)
+        body.backgroundColor = .clear
+        body.isEditable = false
+        body.isSelectable = false
+        body.textContainerInset = .zero
+        body.textContainer.lineFragmentPadding = 0
+        card.addSubview(body)
+        hintL.font = UIFont.systemFont(ofSize: 15)
+        hintL.textColor = ArcadeUI.sub
+        hintL.textAlignment = .center
+        card.addSubview(hintL)
+        card.addSubview(hintBar)
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(outside(_:))))
+        host.addSubview(self)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    // 판을 새 내용으로 다시 그린다. big = 숫자 적는 칸처럼 크게 가운데
+    func show(_ title: String, _ text: String, _ items: [(String, () -> Void)], cols: Int = 1, focus: Int = 0, big: Bool = false, back: (() -> Void)?) {
+        buttons.forEach { $0.removeFromSuperview() }
+        buttons = []
+        actions = items.map { $0.1 }
+        self.cols = max(1, cols)
+        self.focus = min(max(focus, 0), max(items.count - 1, 0))
+        onBack = back
+        let W: CGFloat = 720, pad: CGFloat = 28
+        let rows = (items.count + self.cols - 1) / self.cols
+        let ih: CGFloat = self.cols > 1 && rows > 1 ? 60 : 56, gap: CGFloat = 12
+        let itemsH = rows > 0 ? CGFloat(rows) * ih + CGFloat(rows - 1) * gap : 0
+        titleL.text = title
+        body.text = text
+        body.font = big ? UIFont.monospacedDigitSystemFont(ofSize: 44, weight: .bold) : UIFont.systemFont(ofSize: 19)
+        body.textColor = .white
+        body.textAlignment = big ? .center : .left
+        let maxH: CGFloat = 660
+        let fixed = 20 + 34 + 14 + 16 + itemsH + 14 + 36
+        let want = text.isEmpty ? 0 : ceil(body.sizeThatFits(CGSize(width: W - pad * 2, height: 9999)).height) + 4
+        let bodyH = min(want, maxH - fixed)
+        let H = fixed + bodyH
+        card.frame = CGRect(x: (bounds.width - W) / 2, y: (bounds.height - H) / 2, width: W, height: H)
+        titleL.frame = CGRect(x: pad, y: 20, width: W - pad * 2, height: 34)
+        body.frame = CGRect(x: pad, y: 68, width: W - pad * 2, height: bodyH)
+        body.isScrollEnabled = want > bodyH
+        body.contentOffset = .zero
+        let top = 68 + bodyH + (bodyH > 0 ? 16 : 0)
+        let iw = (W - pad * 2 - gap * CGFloat(self.cols - 1)) / CGFloat(self.cols)
+        for (i, it) in items.enumerated() {
+            let b = UIButton(type: .custom)
+            b.frame = CGRect(x: pad + CGFloat(i % self.cols) * (iw + gap), y: top + CGFloat(i / self.cols) * (ih + gap), width: iw, height: ih)
+            b.setTitle(it.0, for: .normal)
+            b.titleLabel?.font = UIFont.boldSystemFont(ofSize: self.cols > 2 ? 26 : 21)
+            b.titleLabel?.adjustsFontSizeToFitWidth = true
+            b.titleLabel?.minimumScaleFactor = 0.6
+            b.contentHorizontalAlignment = self.cols == 1 ? .left : .center
+            b.contentEdgeInsets = UIEdgeInsets(top: 0, left: self.cols == 1 ? 20 : 8, bottom: 0, right: 8)
+            b.layer.cornerRadius = 14
+            b.tag = i
+            b.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
+            card.addSubview(b)
+            buttons.append(b)
+        }
+        hintL.frame = CGRect(x: pad, y: H - 44, width: W - pad * 2, height: 30)
+        hintBar.frame = CGRect(x: pad, y: H - 44, width: W - pad * 2, height: 30)
+        let moves = self.cols > 1 ? "◀\u{FE0E}▶\u{FE0E}▲▼" : "▲▼"
+        var padItems: [(String, String)] = []
+        if items.count > 1 { padItems.append((moves, "움직이기")) }
+        if !items.isEmpty { padItems.append((ArcadePad.shared.name("a"), "고르기")) }
+        ArcadeUI.hint(hintBar, hintL, pad: padItems, back: back == nil ? "" : "뒤로",
+                      touch: items.isEmpty ? "" : (back == nil ? "누르면 고르기" : "누르면 고르기 · 바깥을 누르면 뒤로"))
+        paint()
+    }
+
+    func paint() { for (i, b) in buttons.enumerated() { ArcadeUI.paint(b, on: i == focus) } }
+
+    func pad(_ b: PadButton) {
+        let n = buttons.count
+        switch b {
+        case .left where cols > 1: if focus % cols > 0 { focus -= 1; paint() }
+        case .right where cols > 1: if focus % cols < cols - 1 && focus + 1 < n { focus += 1; paint() }
+        case .up:
+            if n > 0 && focus - cols >= 0 { focus -= cols; paint() }
+            else if body.isScrollEnabled { body.setContentOffset(CGPoint(x: 0, y: max(0, body.contentOffset.y - 120)), animated: true) }
+        case .down:
+            if n > 0 && focus + cols < n { focus += cols; paint() }
+            else if n > 0 && cols > 1 && focus / cols < (n - 1) / cols { focus = n - 1; paint() }
+            else if body.isScrollEnabled { body.setContentOffset(CGPoint(x: 0, y: min(max(0, body.contentSize.height - body.bounds.height), body.contentOffset.y + 120)), animated: true) }
+        case .a: if actions.indices.contains(focus) { actions[focus]() }
+        case .b, .menu: onBack?()
+        default: break
+        }
+    }
+
+    @objc func tapped(_ b: UIButton) {
+        focus = b.tag; paint()
+        if actions.indices.contains(b.tag) { actions[b.tag]() }
+    }
+    @objc func outside(_ g: UITapGestureRecognizer) {
+        if card.bounds.contains(g.location(in: card)) { return }
+        onBack?()
+    }
+    func close() {
+        actions = []; onBack = nil
+        removeFromSuperview()
+        let c = onClosed; onClosed = nil
+        c?()
+    }
+}
+
+// MARK: - 세이브 동기화(손님) 화면 흐름: 메뉴 → 찾기 → 미리 보기 → 옮기기 → 충돌 고르기 → 요약
+
+final class ArcadeSync {
+    let panel: ArcadePanel
+    let only: [(dir: String, stem: String)]     // 「이 게임만」 후보(지금 고른 게임과 묶음)
+    let onlyTitle: String
+    var mine: [EmuMine] = []
+    var stopped = false
+    var host = "", port = EmuNet.port, peer = "상대"
+    var items: [EmuItem] = []
+    var tally = (send: 0, recv: 0, same: 0, conflict: 0, noRom: 0, fail: 0)
+    var firstFail = ""
+    let q = DispatchQueue(label: "arcade.sync")
+
+    static var code: String { get { return UserDefaults.standard.string(forKey: "arcade.sync.code") ?? "" } set { UserDefaults.standard.set(newValue, forKey: "arcade.sync.code") } }
+    static var savedHost: String { get { return UserDefaults.standard.string(forKey: "arcade.sync.host") ?? "" } set { UserDefaults.standard.set(newValue, forKey: "arcade.sync.host") } }
+    static var savedPort: UInt16 { get { let p = UserDefaults.standard.integer(forKey: "arcade.sync.port"); return p > 0 && p < 65536 ? UInt16(p) : EmuNet.port } set { UserDefaults.standard.set(Int(newValue), forKey: "arcade.sync.port") } }
+    static var savedPeer: String { get { return UserDefaults.standard.string(forKey: "arcade.sync.peer") ?? "" } set { UserDefaults.standard.set(newValue, forKey: "arcade.sync.peer") } }
+
+    static var battery: URL { return PVEmulatorConfiguration.documentsPath.appendingPathComponent("Battery States", isDirectory: true) }
+    static var stateURL: URL { return ArcadeStore.root.appendingPathComponent("sync_dev_state.json") }
+    static var backupRoot: URL { return ArcadeStore.root.appendingPathComponent("sync_backup", isDirectory: true) }
+    static let saveExt = ["sav", "srm", "sram", "sra", "eep", "fla", "mcr"]
+
+    // 프로비넌스 기종 → 폰 롬 폴더 이름(노트20·안드로원과 같게). 오락실/sync_systems.tsv 로 바꿀 수 있다
+    static var dirMap: [String: String] {
+        var m = ["com.provenance.snes": "snes", "com.provenance.gba": "gba", "com.provenance.genesis": "megadrive",
+                 "com.provenance.gbc": "gbc", "com.provenance.gb": "gb", "com.provenance.nes": "nes",
+                 "com.provenance.mastersystem": "mastersystem", "com.provenance.gamegear": "gg",
+                 "com.provenance.32X": "sega32x", "com.provenance.segacd": "segacd", "com.provenance.pce": "pcengine"]
+        if let t = try? String(contentsOf: ArcadeStore.root.appendingPathComponent("sync_systems.tsv"), encoding: .utf8) {
+            for l in t.components(separatedBy: .newlines) where !l.hasPrefix("#") {
+                let f = l.components(separatedBy: "\t")
+                if f.count >= 2, !f[0].isEmpty, !f[1].isEmpty { m[f[0]] = f[1] }
+            }
+        }
+        return m
+    }
+    // 이름이 다른 같은 게임(노트20 lib/sync_alias.tsv 와 같은 표). 오락실/sync_alias.tsv 가 있으면 더한다
+    static var aliases: [[String]] {
+        var a = [["FinalFantasy6TEdition_Modded_KR_v3.0.7", "FinalFantasy6TEditionMSU1_Modded_KR_v3.0.7"]]
+        if let t = try? String(contentsOf: ArcadeStore.root.appendingPathComponent("sync_alias.tsv"), encoding: .utf8) {
+            for l in t.components(separatedBy: .newlines) where !l.hasPrefix("#") {
+                let f = l.components(separatedBy: "\t").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                if f.count > 1 { a.append(f) }
+            }
+        }
+        return a
+    }
+
+    init(host view: UIView, current: [PVGame], title: String) {
+        panel = ArcadePanel(in: view)
+        let map = ArcadeSync.dirMap
+        only = current.compactMap { g in map[g.systemIdentifier].map { (dir: $0, stem: ArcadeSync.stem(g)) } }
+        onlyTitle = title
+        // 렐름은 이 줄에서만 읽는다(뒤 일꾼 줄로 넘기지 않음)
+        for g in RomDatabase.sharedInstance.realm.objects(PVGame.self) {
+            guard let d = map[g.systemIdentifier] else { continue }
+            mine.append(EmuMine(dir: d, stem: ArcadeSync.stem(g), title: g.title, save: nil))
+        }
+    }
+
+    static func stem(_ g: PVGame) -> String {
+        return ((g.romPath as NSString).lastPathComponent as NSString).deletingPathExtension.precomposedStringWithCanonicalMapping
+    }
+    static func saveFile(_ stem: String) -> URL? {
+        let dir = battery.appendingPathComponent(stem, isDirectory: true)
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+        let saves = files.filter { saveExt.contains($0.pathExtension.lowercased()) }
+        return saves.first { $0.deletingPathExtension().lastPathComponent == stem } ?? saves.first
+    }
+    static func info(_ u: URL) -> EmuSave? {
+        guard let d = try? Data(contentsOf: u), d.count <= 4 * 1024 * 1024 else { return nil }
+        let m = ArcadeMD5.save(d)
+        let t = ((try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()).timeIntervalSince1970
+        return EmuSave(size: d.count, md5: m.md5, mtime: t, empty: m.empty)
+    }
+    static func loadState() -> [String: String] {
+        guard let d = try? Data(contentsOf: stateURL), let o = (try? JSONSerialization.jsonObject(with: d, options: [])) as? [String: Any] else { return [:] }
+        return (o["synced"] as? [String: String]) ?? [:]
+    }
+    static func saveState(_ s: [String: String]) {
+        guard let d = try? JSONSerialization.data(withJSONObject: ["synced": s], options: [.prettyPrinted]) else { return }
+        let tmp = stateURL.appendingPathExtension("tmp")
+        do {
+            try d.write(to: tmp)
+            if FileManager.default.fileExists(atPath: stateURL.path) { _ = try FileManager.default.replaceItemAt(stateURL, withItemAt: tmp) }
+            else { try FileManager.default.moveItem(at: tmp, to: stateURL) }
+        } catch { HIDProbe.add("동기화 기록 저장 실패 \(error)") }
+    }
+
+    func ui(_ f: @escaping () -> Void) { DispatchQueue.main.async { [weak self] in if self?.stopped == false { f() } } }
+    func end() { stopped = true; panel.close() }
+
+    // 1) 첫 메뉴
+    func start() {
+        if ArcadeSync.code.count != 6 { askCode(then: { [weak self] in self?.start() }); return }
+        let where_ = ArcadeSync.savedHost.isEmpty ? "아직 모름(찾아서 붙습니다)" : "\(ArcadeSync.savedPeer.isEmpty ? "상대" : ArcadeSync.savedPeer) · \(ArcadeSync.savedHost)"
+        let text = "노트20·안드로원에서 「받는 쪽」을 켜 두고 같은 와이파이에서 고르세요.\n코드 \(ArcadeSync.code) · 상대 \(where_)\n세이브(배터리 저장)만 옮기고, 상태 저장은 옮기지 않습니다."
+        var list: [(String, () -> Void)] = [("서로 맞추기 · 전부", { [weak self] in self?.find(push: false, onlyThis: false) })]
+        if !only.isEmpty { list.append(("서로 맞추기 · 이 게임만 (\(onlyTitle))", { [weak self] in self?.find(push: false, onlyThis: true) })) }
+        list += [("보내는 쪽 · 이 기기 세이브로 상대를 덮기", { [weak self] in self?.find(push: true, onlyThis: false) }),
+                 ("코드 다시 적기", { [weak self] in self?.askCode(then: { self?.start() }) }),
+                 ("주소 직접 적기", { [weak self] in self?.askAddress() }),
+                 ("닫기", { [weak self] in self?.end() })]
+        panel.show("세이브 동기화", text, list, back: { [weak self] in self?.end() })
+    }
+
+    // 숫자판(코드 6자리 · 주소)
+    func keypad(_ title: String, _ value: String, dots: Bool, limit: Int, focus: Int, done: @escaping (String) -> Void, back: @escaping () -> Void) {
+        var v = value
+        var keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
+        if dots { keys.append(".") }
+        keys += ["⌫", "확인"]
+        let items: [(String, () -> Void)] = keys.enumerated().map { (i, k) in
+            (k, { [weak self] in
+                if k == "확인" { done(v); return }
+                if k == "⌫" { if !v.isEmpty { v.removeLast() } } else if v.count < limit { v += k }
+                self?.keypad(title, v, dots: dots, limit: limit, focus: i, done: done, back: back)
+            })
+        }
+        let shown = dots ? (v.isEmpty ? " " : v) : (v + String(repeating: "_", count: Swift.max(0, limit - v.count))).map { String($0) }.joined(separator: " ")
+        panel.show(title, shown, items, cols: 5, focus: focus, big: true, back: back)
+    }
+    func askCode(then: @escaping () -> Void) {
+        keypad("상대 화면의 6자리 코드", ArcadeSync.code, dots: false, limit: 6, focus: 0, done: { [weak self] v in
+            guard v.count == 6 else { return }
+            ArcadeSync.code = v
+            then()
+            _ = self
+        }, back: { [weak self] in if ArcadeSync.code.count == 6 { self?.start() } else { self?.end() } })
+    }
+    func askAddress() {
+        keypad("상대 주소(예 192.168.0.12)", ArcadeSync.savedHost, dots: true, limit: 15, focus: 0, done: { [weak self] v in
+            guard EmuNet.sockaddrFor(v, EmuNet.port) != nil else { return }
+            ArcadeSync.savedHost = v; ArcadeSync.savedPort = EmuNet.port
+            self?.start()
+        }, back: { [weak self] in self?.start() })
+    }
+
+    func busy(_ t: String) {
+        panel.show("세이브 동기화", t, [("그만두기", { [weak self] in self?.end() })], back: { [weak self] in self?.end() })
+    }
+
+    // 2) 상대 찾기: 저장한 주소 → UDP 방송 → /24 두드리기 → 주소 직접
+    func find(push: Bool, onlyThis: Bool) {
+        busy("상대 기기를 찾는 중입니다…")
+        q.async { [weak self] in
+            guard let self = self else { return }
+            var found: (String, UInt16, String, String)?
+            let h = ArcadeSync.savedHost
+            if !h.isEmpty, let r = EmuNet.hello(h, ArcadeSync.savedPort) { found = (h, ArcadeSync.savedPort, r.name, r.focus) }
+            if found == nil, !self.stopped {
+                self.ui { self.busy("상대 기기를 찾는 중입니다… (방송으로 찾기)") }
+                if let u = EmuNet.discoverUDP(), let r = EmuNet.hello(u.host, u.port) { found = (u.host, u.port, r.name, r.focus) }
+            }
+            if found == nil, !self.stopped {
+                self.ui { self.busy("상대 기기를 찾는 중입니다… (같은 망 254곳 두드리기, 10초쯤)") }
+                if let s = EmuNet.scan(stop: { [weak self] in self?.stopped ?? true }) {
+                    let r = EmuNet.hello(s.host, EmuNet.port)
+                    found = (s.host, EmuNet.port, s.name, r?.focus ?? "")
+                }
+            }
+            guard !self.stopped else { return }
+            guard let f = found else {
+                self.ui {
+                    self.panel.show("상대를 못 찾았습니다", "상대 기기에서 「받는 쪽」을 켰는지, 두 기기가 같은 와이파이인지 봐 주세요.\n상대 화면의 주소를 직접 적어도 됩니다.",
+                                    [("다시 찾기", { [weak self] in self?.find(push: push, onlyThis: onlyThis) }),
+                                     ("주소 직접 적기", { [weak self] in self?.askAddress() }),
+                                     ("닫기", { [weak self] in self?.end() })], back: { [weak self] in self?.start() })
+                }
+                return
+            }
+            self.host = f.0; self.port = f.1; self.peer = f.2
+            ArcadeSync.savedHost = f.0; ArcadeSync.savedPort = f.1; ArcadeSync.savedPeer = f.2
+            HIDProbe.add("동기화 상대 \(f.2) \(f.0):\(f.1) 집중 「\(f.3)」")
+            self.plan(push: push, onlyThis: onlyThis, focus: f.3)
+        }
+    }
+
+    // 3) 목록 받기 → 짝짓기 → 미리 보기 (일꾼 줄)
+    func plan(push: Bool, onlyThis: Bool, focus: String) {
+        ui { self.busy("\(self.peer)의 세이브 목록을 받는 중입니다…") }
+        let res = EmuNet.http(host, port, "GET", "/list", code: ArcadeSync.code)
+        guard !stopped else { return }
+        var text = ""
+        switch res {
+        case .failure(let e): fail("목록을 못 받았습니다", e.text); return
+        case .success(let r):
+            if r.status == 403 { ui { self.panel.show("코드가 맞지 않습니다", r.text.isEmpty ? "상대 화면의 6자리 코드를 다시 적어 주세요." : r.text,
+                                                      [("코드 다시 적기", { [weak self] in self?.askCode(then: { self?.find(push: push, onlyThis: onlyThis) }) }), ("닫기", { [weak self] in self?.end() })],
+                                                      back: { [weak self] in self?.start() }) }
+                return }
+            guard r.status == 200 else { fail("목록을 못 받았습니다", r.text.isEmpty ? "응답 \(r.status)" : r.text); return }
+            text = r.text
+        }
+        for i in mine.indices { mine[i].save = ArcadeSync.saveFile(mine[i].stem).flatMap { ArcadeSync.info($0) } }
+        var onlySet: Set<String>? = nil
+        if !focus.isEmpty { onlySet = [focus] }            // 상대가 「이 게임만」을 골랐으면 그 게임만
+        else if onlyThis { onlySet = Set(only.map { "\($0.dir)/\($0.stem)" }) }
+        items = EmuPlan.build(mine: mine, listText: text, push: push, aliases: ArcadeSync.aliases, state: ArcadeSync.loadState(), only: onlySet)
+        ui { self.preview(push: push) }
+    }
+
+    func label(_ a: EmuAct) -> String {
+        switch a {
+        case .send: return "이 기기 → \(peer)"
+        case .recv: return "\(peer) → 이 기기"
+        case .same: return "같음"
+        case .conflict: return "충돌(고르기)"
+        case .noRom: return "롬 없어 건너뜀"
+        }
+    }
+
+    func preview(push: Bool) {
+        let order: [EmuAct] = [.send, .recv, .conflict, .noRom, .same]
+        var lines: [String] = []
+        for a in order {
+            let xs = items.filter { $0.act == a }
+            guard !xs.isEmpty else { continue }
+            lines.append("【\(label(a)) \(xs.count)】")
+            for x in xs.prefix(a == .same || a == .noRom ? 12 : 200) { lines.append("  " + x.title + (x.my.isEmpty || x.my == x.their || x.their.isEmpty ? "" : "  (상대 이름 \(x.their))")) }
+            if (a == .same || a == .noRom) && xs.count > 12 { lines.append("  … 외 \(xs.count - 12)개") }
+        }
+        let work = items.filter { $0.act == .send || $0.act == .recv || $0.act == .conflict }.count
+        if lines.isEmpty { lines = ["맞출 세이브가 없습니다."] }
+        let head = "\(peer) (\(host)) · \(push ? "보내는 쪽" : "서로 맞추기")\n"
+        if work == 0 {
+            finishSame()
+            panel.show("미리 보기", head + lines.joined(separator: "\n"), [("닫기", { [weak self] in self?.end() })], back: { [weak self] in self?.end() })
+        } else {
+            panel.show("미리 보기 · 옮길 것 \(work)개", head + lines.joined(separator: "\n"),
+                       [("맞추기", { [weak self] in self?.run() }), ("그만두기", { [weak self] in self?.end() })], cols: 2,
+                       back: { [weak self] in self?.start() })
+        }
+    }
+
+    // 같음은 맞춤 기록에 적어 둔다
+    func finishSame() {
+        var st = ArcadeSync.loadState()
+        for x in items where x.act == .same { if let m = x.mine { st[x.key] = m.md5 } }
+        ArcadeSync.saveState(st)
+    }
+
+    // 4) 옮기기(하나가 실패해도 나머지는 계속)
+    func run() {
+        busy("옮기는 중입니다…")
+        q.async { [weak self] in
+            guard let self = self else { return }
+            var st = ArcadeSync.loadState()
+            self.tally = (0, 0, 0, 0, 0, 0)
+            let todo = self.items.filter { $0.act == .send || $0.act == .recv }
+            for (i, x) in todo.enumerated() where !self.stopped {
+                self.ui { self.busy("옮기는 중입니다… \(i + 1) / \(todo.count)\n\(x.title)") }
+                let r = x.act == .send ? self.send(x) : self.recv(x)
+                if let md5 = r { st[x.key] = md5; if x.act == .send { self.tally.send += 1 } else { self.tally.recv += 1 }; ArcadeSync.saveState(st) }
+            }
+            for x in self.items {
+                if x.act == .same { self.tally.same += 1; if let m = x.mine { st[x.key] = m.md5 } }
+                if x.act == .noRom { self.tally.noRom += 1 }
+            }
+            ArcadeSync.saveState(st)
+            let conflicts = self.items.filter { $0.act == .conflict }
+            self.ui { self.resolve(conflicts, 0) }
+        }
+    }
+
+    func note(_ t: String, _ x: EmuItem) {
+        tally.fail += 1
+        if firstFail.isEmpty { firstFail = "\(x.title): \(t)" }
+        HIDProbe.add("동기화 실패 \(x.key) \(t)")
+    }
+
+    func send(_ x: EmuItem) -> String? {
+        guard let u = ArcadeSync.saveFile(x.my), let d = try? Data(contentsOf: u) else { note("이 기기 세이브를 못 읽음", x); return nil }
+        let md5 = ArcadeMD5.save(d).md5
+        switch EmuNet.http(host, port, "POST", "/put?dir=\(EmuNet.enc(x.dir))&stem=\(EmuNet.enc(x.their))", code: ArcadeSync.code, body: d) {
+        case .failure(let e): note(e.text, x); return nil
+        case .success(let r):
+            guard r.status == 200 else { note(r.text.isEmpty ? "응답 \(r.status)" : r.text, x); return nil }
+            guard r.text.lowercased() == md5 else { note("보낸 지문이 다름", x); return nil }
+            return md5
+        }
+    }
+
+    func recv(_ x: EmuItem) -> String? {
+        switch EmuNet.http(host, port, "GET", "/get?dir=\(EmuNet.enc(x.dir))&stem=\(EmuNet.enc(x.their))", code: ArcadeSync.code) {
+        case .failure(let e): note(e.text, x); return nil
+        case .success(let r):
+            guard r.status == 200 else { note(r.text.isEmpty ? "응답 \(r.status)" : r.text, x); return nil }
+            let m = ArcadeMD5.save(r.body)
+            if let h = r.headers["x-md5"], h.lowercased() != m.md5 { note("받은 지문이 다름", x); return nil }
+            if let t = x.theirs, t.md5 != m.md5 { note("받는 사이에 바뀜", x); return nil }
+            guard !m.empty else { note("빈 세이브라 안 씀", x); return nil }
+            do { try ArcadeSync.writeLocal(x.my, r.body) } catch { note("못 씀 \(error.localizedDescription)", x); return nil }
+            return m.md5
+        }
+    }
+
+    // 덮어쓰기: ① 사본(최근 3개) ② 원래 크기에 맞춤 ③ .tmp 로 쓰고 이름 바꾸기
+    static func writeLocal(_ stem: String, _ data: Data) throws {
+        let fm = FileManager.default
+        let folder = battery.appendingPathComponent(stem, isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: nil)
+        var target = folder.appendingPathComponent(stem + ".sav")
+        var out = data
+        if let old = saveFile(stem) {
+            target = old
+            let size = (try? Data(contentsOf: old))?.count
+            let bdir = backupRoot.appendingPathComponent(stem, isDirectory: true)
+            try fm.createDirectory(at: bdir, withIntermediateDirectories: true, attributes: nil)
+            let f = DateFormatter(); f.dateFormat = "yyyyMMdd_HHmmss_SSS"; f.locale = Locale(identifier: "en_US_POSIX")
+            try fm.copyItem(at: old, to: bdir.appendingPathComponent(f.string(from: Date()) + "." + old.pathExtension))
+            let olds = ((try? fm.contentsOfDirectory(at: bdir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []).sorted { $0.lastPathComponent > $1.lastPathComponent }
+            for u in olds.dropFirst(3) { try? fm.removeItem(at: u) }
+            out = EmuPlan.fit(data, toSize: size)
+        }
+        let tmp = target.appendingPathExtension("tmp")
+        try out.write(to: tmp)
+        if fm.fileExists(atPath: target.path) { _ = try fm.replaceItemAt(target, withItemAt: tmp) }
+        else { try fm.moveItem(at: tmp, to: target) }
+    }
+
+    // 5) 충돌은 하나씩: 이 기기 것 / 상대 것 / 건너뛰기
+    func resolve(_ list: [EmuItem], _ i: Int) {
+        guard i < list.count else { summary(); return }
+        let x = list[i]
+        let f = DateFormatter(); f.dateFormat = "M월 d일 HH:mm"
+        func desc(_ s: EmuSave?) -> String { guard let s = s else { return "없음" }; return "\(s.size / 1024)KB · \(f.string(from: Date(timeIntervalSince1970: s.mtime)))" }
+        let text = "\(x.title)\n\n이 기기: \(desc(x.mine))\n\(peer): \(desc(x.theirs))\n\n두 쪽 모두 지난번 맞춘 뒤 바뀌었습니다. 남길 쪽을 고르세요. 덮이는 쪽은 사본이 남습니다.\n(시각은 두 기기 시계가 다를 수 있어 참고만 하세요)"
+        let pick: (EmuAct?) -> Void = { [weak self] a in
+            guard let self = self else { return }
+            guard let a = a else { self.tally.conflict += 1; self.resolve(list, i + 1); return }
+            self.busy("옮기는 중입니다…\n\(x.title)")
+            self.q.async {
+                var y = x; y.act = a
+                let r = a == .send ? self.send(y) : self.recv(y)
+                if let md5 = r { var st = ArcadeSync.loadState(); st[x.key] = md5; ArcadeSync.saveState(st); if a == .send { self.tally.send += 1 } else { self.tally.recv += 1 } }
+                self.ui { self.resolve(list, i + 1) }
+            }
+        }
+        panel.show("충돌 \(i + 1) / \(list.count)", text,
+                   [("이 기기 것으로", { pick(.send) }), ("\(peer) 것으로", { pick(.recv) }), ("건너뛰기", { pick(nil) })], cols: 3,
+                   back: { pick(nil) })
+    }
+
+    func summary() {
+        let t = tally
+        var line = "이 기기→\(peer) \(t.send) · \(peer)→이 기기 \(t.recv) · 같음 \(t.same) · 충돌 \(t.conflict) · 롬 없어 건너뜀 \(t.noRom) · 실패 \(t.fail)"
+        if !firstFail.isEmpty { line += " (\(firstFail))" }
+        HIDProbe.add("동기화 끝: " + line)
+        panel.show("동기화 끝", line, [("닫기", { [weak self] in self?.end() })], back: { [weak self] in self?.end() })
+    }
+
+    func fail(_ title: String, _ why: String) {
+        ui { self.panel.show(title, why, [("다시 하기", { [weak self] in self?.start() }), ("닫기", { [weak self] in self?.end() })], back: { [weak self] in self?.end() }) }
     }
 }
