@@ -2544,7 +2544,7 @@ final class BLEPad {
     // 표 판 번호: 풀이 규칙이 바뀌면 올려서 예전 판에서 익힌 값을 버린다(GPT 검토 12/8 — 잘못 익힌 값이 계속 남는 문제)
     static let learnVersion = 4
     static let releaseZeros = 3
-    static let btnRelease = 2   // 12/10: Y 를 빨리 연타하면 두 번이 한 번(0.3~0.45초 누름)으로 합쳐지던 것 — 단추 뗌은 2꾸러미로
+    static let btnRelease = 2   // 12/10(단추 전부·십자): Y 를 빨리 연타하면 두 번이 한 번(0.3~0.45초 누름)으로 합쳐지던 것 — 단추 뗌은 2꾸러미로
     var dmaskBase: [UInt32: UInt16] = [:], dmask: [UInt32: UInt16] = [:]                 // 십자: 칸별로 가능한 a(아래 4비트) 모음
     var bsignBase: [UInt64: (UInt8, UInt8)] = [:], bsign: [UInt64: (UInt8, UInt8)] = [:]   // 단추: 칸·바이트 → (아는 비트, 그중 a=1 인 비트)
     // 누르는 동안의 상태. 한 덩어리(segment) = 답이 바뀌지 않고 이어진 꾸러미들. 떼는 순간 덩어리가 끝까지 한 답이었을 때만 익힌다.
@@ -2712,8 +2712,8 @@ final class BLEPad {
         if d == 0 {
             hatZeros += 1
             // 누르는 중에도 「안 누름」 꾸러미가 섞여 온다(12/8 기록: Y 는 2개 연속까지) → 3개 연속(약 90ms)일 때만 뗌
-            if hatZeros >= BLEPad.releaseZeros && hatCands != nil { learnHatSegment(); hatCands = nil; hatLast = 0 }
-            return hatZeros >= BLEPad.releaseZeros ? 0 : hatLast
+            if hatZeros >= BLEPad.btnRelease && hatCands != nil { learnHatSegment(); hatCands = nil; hatLast = 0 }
+            return hatZeros >= BLEPad.btnRelease ? 0 : hatLast
         }
         hatZeros = 0
         var ms = dmask[k] ?? 0xFFFF
