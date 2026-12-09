@@ -795,22 +795,45 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             }
         }
         for case let c as ArcadeCoverCell in shelf.visibleCells {
-            if let ip = shelf.indexPath(for: c) { c.setChosen(ip.item == current) }
+            if let ip = shelf.indexPath(for: c) { c.setChosen(ip.item == vcur) }
         }
     }
 
-    func scrollTo(_ i: Int, animated: Bool) {
-        guard i < entries.count, let a = shelf.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { return }
+    // 12/10 대표 「리스트의 왼쪽이 비어있으면 안된다」: 같은 목록을 여러 벌 이어 붙여 둥글게 돈다. vcur = 보이는 칸 번호, current = 게임 번호(vcur % 개수)
+    var vcur = 0
+    var copies: Int { return entries.isEmpty ? 0 : (entries.count >= 12 ? 5 : 15) }
+    var midBase: Int { return entries.count * (copies / 2) }
+    func centerOn(_ item: Int, animated: Bool) {
+        guard let a = shelf.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: item, section: 0)) else { return }
         shelf.setContentOffset(CGPoint(x: a.center.x - shelf.bounds.width / 2, y: 0), animated: animated)
     }
+    func recenter() {   // 가운데 벌을 벗어났으면 같은 게임의 가운데 벌 칸으로 몰래 옮김
+        let n = entries.count
+        guard n > 0, vcur < midBase || vcur >= midBase + n else { return }
+        vcur = midBase + vcur % n
+        centerOn(vcur, animated: false)
+        for case let c as ArcadeCoverCell in shelf.visibleCells { if let ip = shelf.indexPath(for: c) { c.setChosen(ip.item == vcur) } }
+    }
+    func scrollTo(_ i: Int, animated: Bool) {
+        let n = entries.count
+        guard n > 0, i >= 0, i < n else { return }
+        if !animated || vcur < 0 || vcur >= n * copies { vcur = midBase + i; centerOn(vcur, animated: false); return }
+        recenter()
+        let base = vcur - vcur % n + i
+        vcur = [base - n, base, base + n].min(by: { abs($0 - vcur) < abs($1 - vcur) })!
+        centerOn(vcur, animated: true)
+    }
+    func scrollViewDidEndScrollingAnimation(_ s: UIScrollView) { if s === shelf { recenter() } }
+    func scrollViewDidEndDecelerating(_ s: UIScrollView) { if s === shelf { recenter() } }
+    func scrollViewDidEndDragging(_ s: UIScrollView, willDecelerate d: Bool) { if s === shelf && !d { recenter() } }
 
-    func centeredIndex() -> Int {
+    func centeredIndex() -> Int {   // 보이는 칸 번호
         let mid = shelf.contentOffset.x + shelf.bounds.width / 2
-        var best = current, bestD = CGFloat.greatestFiniteMagnitude
-        for i in 0..<entries.count {
-            guard let a = shelf.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) else { continue }
+        var best = vcur, bestD = CGFloat.greatestFiniteMagnitude
+        for ip in shelf.indexPathsForVisibleItems {
+            guard let a = shelf.collectionViewLayout.layoutAttributesForItem(at: ip) else { continue }
             let d = abs(a.center.x - mid)
-            if d < bestD { bestD = d; best = i }
+            if d < bestD { bestD = d; best = ip.item }
         }
         return best
     }
@@ -897,7 +920,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
     @objc func shelfLongPress(_ g: UILongPressGestureRecognizer) {
         guard g.state == .began, let ip = shelf.indexPathForItem(at: g.location(in: shelf)) else { return }
-        if ip.item != current { select(ip.item) }
+        if ip.item != vcur { vcur = ip.item; select(ip.item % max(1, entries.count)) }
         openPack()
     }
 
@@ -1068,20 +1091,20 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
 
     // MARK: 표지 줄
 
-    func collectionView(_ c: UICollectionView, numberOfItemsInSection s: Int) -> Int { return entries.count }
+    func collectionView(_ c: UICollectionView, numberOfItemsInSection s: Int) -> Int { return entries.count * copies }
 
     func collectionView(_ c: UICollectionView, layout l: UICollectionViewLayout, sizeForItemAt ip: IndexPath) -> CGSize {
-        return coverSize(entries[ip.item])
+        return coverSize(entries[ip.item % entries.count])
     }
 
     func collectionView(_ c: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
         let cell = c.dequeueReusableCell(withReuseIdentifier: "c", for: ip) as! ArcadeCoverCell
-        let e = entries[ip.item]
+        let e = entries[ip.item % entries.count]
         cell.imageView.image = coverImage(e)
         cell.isCase = e.images["box3d"] != nil
         cell.label.text = e.title
         cell.label.isHidden = cell.imageView.image != nil
-        cell.setChosen(ip.item == current)
+        cell.setChosen(ip.item == vcur)
         if cell.imageView.image == nil {
             let g = e.game
             let key = g.customArtworkURL.isEmpty ? g.originalArtworkURL : g.customArtworkURL
@@ -1089,7 +1112,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
             if !key.isEmpty {
                 _ = PVMediaCache.shareInstance().image(forKey: key) { [weak self] _, img in
                     DispatchQueue.main.async {
-                        guard let self = self, self.entries.indices.contains(ip.item), self.entries[ip.item].game.id == gid else { return }
+                        guard let self = self, !self.entries.isEmpty, self.entries[ip.item % self.entries.count].game.id == gid else { return }
                         cell.imageView.image = img
                         cell.label.isHidden = img != nil
                     }
@@ -1100,16 +1123,20 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     func collectionView(_ c: UICollectionView, didSelectItemAt ip: IndexPath) {
-        if ip.item == current { play(); return }
-        select(ip.item)
+        if ip.item == vcur { play(); return }
+        vcur = ip.item
+        current = ip.item % entries.count
+        centerOn(vcur, animated: true)
+        showCurrent(fade: true)
     }
 
     func scrollViewDidScroll(_ s: UIScrollView) {
         // 손으로 끌 때만 가운데 칸을 따라간다. 단추·탭으로 고른 뒤 굴러가는 동안 지나가는 칸을 고르면 앞·뒤 게임 그림이 번갈아 뜬다(12/8)
         guard s === shelf, !entries.isEmpty, s.isTracking || s.isDragging || s.isDecelerating else { return }
-        let i = centeredIndex()
-        if i != current {
-            current = i
+        let v = centeredIndex()
+        if v != vcur {
+            vcur = v
+            current = v % entries.count
             showCurrent(fade: true)
         }
     }
@@ -2517,6 +2544,7 @@ final class BLEPad {
     // 표 판 번호: 풀이 규칙이 바뀌면 올려서 예전 판에서 익힌 값을 버린다(GPT 검토 12/8 — 잘못 익힌 값이 계속 남는 문제)
     static let learnVersion = 4
     static let releaseZeros = 3
+    static let btnRelease = 2   // 12/10: Y 를 빨리 연타하면 두 번이 한 번(0.3~0.45초 누름)으로 합쳐지던 것 — 단추 뗌은 2꾸러미로
     var dmaskBase: [UInt32: UInt16] = [:], dmask: [UInt32: UInt16] = [:]                 // 십자: 칸별로 가능한 a(아래 4비트) 모음
     var bsignBase: [UInt64: (UInt8, UInt8)] = [:], bsign: [UInt64: (UInt8, UInt8)] = [:]   // 단추: 칸·바이트 → (아는 비트, 그중 a=1 인 비트)
     // 누르는 동안의 상태. 한 덩어리(segment) = 답이 바뀌지 않고 이어진 꾸러미들. 떼는 순간 덩어리가 끝까지 한 답이었을 때만 익힌다.
@@ -2757,8 +2785,8 @@ final class BLEPad {
         var d = ((raw % 256) + 256) % 256
         if d == 0 {
             btnZeros[bi, default: 0] += 1
-            if btnZeros[bi, default: 0] >= BLEPad.releaseZeros && btnCands[bi] != nil { learnButtonSegment(bi, valid); btnCands[bi] = nil; btnLast[bi] = 0 }
-            return btnZeros[bi, default: 0] >= BLEPad.releaseZeros ? 0 : (btnLast[bi] ?? 0)
+            if btnZeros[bi, default: 0] >= BLEPad.btnRelease && btnCands[bi] != nil { learnButtonSegment(bi, valid); btnCands[bi] = nil; btnLast[bi] = 0 }
+            return btnZeros[bi, default: 0] >= BLEPad.btnRelease ? 0 : (btnLast[bi] ?? 0)
         }
         if d > 127 { d -= 256 }
         btnZeros[bi] = 0
