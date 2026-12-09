@@ -834,8 +834,8 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         guard !launching else { return }
         switch b {
         case .up: if entries.indices.contains(current), entries[current].members.count > 1 { openChooser() }
-        case .left: select(current - 1)
-        case .right: select(current + 1)
+        case .left: if !entries.isEmpty { select((current - 1 + entries.count) % entries.count) }   // 12/10 대표: 왼쪽 끝에서 왼쪽 = 목록 끝으로
+        case .right: if !entries.isEmpty { select((current + 1) % entries.count) }   // 끝에서 오른쪽 = 처음으로
         case .a: play()
         case .x: openPack()
         case .y: toggleFav()
@@ -2282,19 +2282,24 @@ final class BLEPad {
     var lastHat = 0
     var held = Set<String>()
     var repeatTimer: Timer?, repeatName: String?
-    func stopRepeat() { repeatTimer?.invalidate(); repeatTimer = nil; repeatName = nil }
+    var repeatTick: (() -> Void)?
+    func stopRepeat() { repeatTimer?.invalidate(); repeatTimer = nil; repeatName = nil; repeatTick = nil }
     func startRepeat(_ n: String, _ pb: PadButton) {
         stopRepeat()
         guard ["up", "down", "left", "right", "rup", "rdown"].contains(n) else { return }
         repeatName = n
-        repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
-            guard let s = self, s.repeatName == n else { return }
-            s.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
-                guard let s = self else { return }
-                guard s.held.contains(n), let t = ArcadePad.shared.target else { s.stopRepeat(); return }
-                t.pad(pb)
-            }
+        // 12/10 대표 「스틱을 계속 오른쪽으로 하고 있으면 좀 더 빠르게」: 0.4초 뒤부터 0.12초 → 1초 넘으면 0.07초 → 2초 넘으면 0.04초
+        let started = Date()
+        func tickRepeat() {
+            guard repeatName == n else { return }
+            guard held.contains(n), let t = ArcadePad.shared.target else { stopRepeat(); return }
+            t.pad(pb)
+            let h = Date().timeIntervalSince(started)
+            let gap = h < 1.4 ? 0.12 : (h < 2.4 ? 0.07 : 0.04)
+            repeatTimer = Timer.scheduledTimer(withTimeInterval: gap, repeats: false) { [weak self] _ in self?.repeatTick?() }
         }
+        repeatTick = tickRepeat
+        repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in self?.repeatTick?() }
     }
     var lastPacket = Date.distantPast
     var lastChange = Date()
