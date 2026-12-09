@@ -3662,7 +3662,7 @@ enum EmuNet {
     }
 
     // HTTP/1.0 한 번(요청마다 연결 하나). 연결 4초·읽기 20초. 실패 = 한국어 한 줄
-    static func http(_ host: String, _ port: UInt16, _ method: String, _ path: String, code: String?, body: Data? = nil) -> Result<EmuReply, EmuError> {
+    static func http(_ host: String, _ port: UInt16, _ method: String, _ path: String, code: String?, body: Data? = nil) -> Swift.Result<EmuReply, EmuError> {
         guard let fd = connectTCP(host, port, timeoutMs: 4000) else { return .failure(EmuError("\(host) 에 연결 못 함")) }
         defer { Darwin.close(fd) }
         setTimeout(fd, 20)
