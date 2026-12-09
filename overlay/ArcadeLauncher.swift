@@ -4235,10 +4235,11 @@ final class ArcadeSync {
 
     // 프로비넌스 기종 → 폰 롬 폴더 이름(노트20·안드로원과 같게). 오락실/sync_systems.tsv 로 바꿀 수 있다
     static var dirMap: [String: String] {
+        // 폰 systems.tsv 셋째 칸 그대로(규칙 문서 부록 ①, 12/9 모딩 세션 회신) — 폰에 없는 기종(PC엔진·세가CD·32X)은 넣지 않는다
         var m = ["com.provenance.snes": "snes", "com.provenance.gba": "gba", "com.provenance.genesis": "megadrive",
-                 "com.provenance.gbc": "gbc", "com.provenance.gb": "gb", "com.provenance.nes": "nes",
-                 "com.provenance.mastersystem": "mastersystem", "com.provenance.gamegear": "gg",
-                 "com.provenance.32X": "sega32x", "com.provenance.segacd": "segacd", "com.provenance.pce": "pcengine"]
+                 "com.provenance.nes": "nes", "com.provenance.gb": "gb", "com.provenance.gbc": "gbc",
+                 "com.provenance.gamegear": "gg", "com.provenance.mastersystem": "sms", "com.provenance.msx": "msx",
+                 "com.provenance.ngp": "ngp", "com.provenance.ngpc": "ngp"]
         if let t = try? String(contentsOf: ArcadeStore.root.appendingPathComponent("sync_systems.tsv"), encoding: .utf8) {
             for l in t.components(separatedBy: .newlines) where !l.hasPrefix("#") {
                 let f = l.components(separatedBy: "\t")
@@ -4252,11 +4253,19 @@ final class ArcadeSync {
         var a = [["FinalFantasy6TEdition_Modded_KR_v3.0.7", "FinalFantasy6TEditionMSU1_Modded_KR_v3.0.7"]]
         if let t = try? String(contentsOf: ArcadeStore.root.appendingPathComponent("sync_alias.tsv"), encoding: .utf8) {
             for l in t.components(separatedBy: .newlines) where !l.hasPrefix("#") {
-                let f = l.components(separatedBy: "\t").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                let f = l.components(separatedBy: "\t").map { ArcadeSync.aliasName($0) }.filter { !$0.isEmpty }
                 if f.count > 1 { a.append(f) }
             }
         }
         return a
+    }
+
+    // 짝 표엔 롬 파일 이름(.sfc 등 포함)도 올 수 있다 → 확장자를 떼어 stem 으로
+    static func aliasName(_ x: String) -> String {
+        let t = x.trimmingCharacters(in: .whitespaces)
+        let ext = (t as NSString).pathExtension.lowercased()
+        let roms: Set<String> = ["sfc", "smc", "gba", "md", "gen", "bin", "smd", "nes", "gb", "gbc", "gg", "sms", "rom", "mx1", "mx2", "ngp", "ngc", "zip", "7z"]
+        return roms.contains(ext) ? (t as NSString).deletingPathExtension : t
     }
 
     init(host view: UIView, current: [PVGame], title: String) {
