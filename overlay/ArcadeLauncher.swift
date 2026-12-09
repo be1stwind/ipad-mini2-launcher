@@ -2508,6 +2508,9 @@ final class BLEPad {
     static func has(_ m: (UInt64, UInt64), _ a: Int) -> Bool { return a < 64 ? (m.0 >> UInt64(a)) & 1 == 1 : (m.1 >> UInt64(a - 64)) & 1 == 1 }
     func decodeStick(_ k: UInt32, _ i: Int, _ d: Int) -> Int {
         stickFresh[i] = true
+        // 노트20 기록(12/9, 같은 패드): 가만히 둔 왼쪽 스틱은 같은 칸끼리 원래 값 차이가 ±15 안쪽으로 흔들린다 → ±20 안쪽은 가운데로 본다
+        let sd = d > 127 ? d - 256 : d
+        if abs(sd) <= 20 && !calibStickAxes.contains(i) { stickVal[i] = 0; stickZeros[i] = BLEPad.releaseZeros; return 0 }
         // 누르는 중에도 「가만히」 꾸러미가 섞여 온다 → 3개 연속일 때만 가운데로
         if d == 0 { stickZeros[i] += 1; if stickZeros[i] >= BLEPad.releaseZeros { stickVal[i] = 0 }; return stickVal[i] }
         stickZeros[i] = 0
