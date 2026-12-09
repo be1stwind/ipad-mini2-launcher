@@ -2212,7 +2212,7 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         }
         if sv.uuid.uuidString == "8650", let ch = (sv.characteristics ?? []).first(where: { $0.uuid.uuidString == "8655" }) {
             cleanTry = 0
-            sendClean(p, ch)
+            _ = ch   // 12/9 23:44 실측: 이 패드(펌웨어 01.10)는 c:40 명령에 답하지 않음(865F 로 배터리 24 01 07 … 만 옴) → 보내지 않는다
         }
     }
 
@@ -2377,15 +2377,18 @@ final class BLEPad {
         let b = [UInt8](data)
         lastPacket = Date()
         if !wasActive { wasActive = true; ArcadePad.shared.onChange?() }
-        let k = BLEPad.key(b[0], b[1], b[18], b[19])
-        guard let ref = table[k] else {
+        let k0 = BLEPad.key(b[0], b[1], b[18], b[19])
+        var k = k0
+        var refOpt = table[k0]
+        if refOpt == nil, let r = resolveAlias(k0, b) { k = r.0; refOpt = r.1 }
+        guard let ref = refOpt else {
             // 처음 보는 칸: 아는 칸들이 1.5초 넘게 모두 중립(스틱 포함)일 때 본 값을, 같은 값으로 두 번 보면 가만히 값으로 배운다(GPT 검토 7)
             let v = Array(b[2...10])
             if held.isEmpty, let ns = neutralSince, Date().timeIntervalSince(ns) > 1.5, Date().timeIntervalSince(lastKnown) < 0.5 {
-                guard restCandidate[k] == v else { restCandidate[k] = v; return }
-                restCandidate[k] = nil
-                table[k] = v
-                learned[String(format: "%08X", k)] = v.map { String(format: "%02X", $0) }.joined()
+                guard restCandidate[k0] == v else { restCandidate[k0] = v; return }
+                restCandidate[k0] = nil
+                table[k0] = v
+                learned[String(format: "%08X", k0)] = v.map { String(format: "%02X", $0) }.joined()
                 learnDirty = true
             }
             return
@@ -2481,6 +2484,25 @@ final class BLEPad {
         }
         lastRaw = [UInt8(truncatingIfNeeded: mask), UInt8(truncatingIfNeeded: mask >> 8), UInt8(truncatingIfNeeded: mask >> 16), UInt8(truncatingIfNeeded: mask >> 24)]
         apply(now)
+    }
+
+    // v2.25(12/10): 노트20에 짝지은 뒤 왼쪽 스틱 가운데 값(2·3 바이트)이 바뀌고 그 탓에 칸 번호 뒤 두 바이트(18·19)도 바뀌어 표가 하나도 안 맞았다.
+    // 앞 두 바이트(0·1)와 가만히 값 4~10 바이트는 그대로라(실측 9,968개 중 9,650개 하나로 짝지어짐), 처음 보는 칸을 옛 칸에 이어 붙이고 왼쪽 스틱 가운데만 새 값으로 쓴다.
+    var alias: [UInt32: (UInt32, UInt8, UInt8)] = [:], byB01: [UInt16: [UInt32]] = [:], aliasMiss: [UInt32: Int] = [:]
+    func resolveAlias(_ k0: UInt32, _ b: [UInt8]) -> (UInt32, [UInt8])? {
+        if let a = alias[k0], var r = table[a.0] { r[0] = a.1; r[1] = a.2; return (a.0, r) }
+        if aliasMiss[k0, default: 0] > 40 { return nil }
+        if byB01.isEmpty { for kk in table.keys { byB01[UInt16(kk >> 16), default: []].append(kk) } }
+        let hits = (byB01[UInt16(k0 >> 16)] ?? []).filter { kk in
+            guard let r = table[kk], kk != k0 else { return false }
+            for i in 2..<9 where r[i] != b[i + 2] { return false }
+            return true
+        }
+        guard hits.count == 1, var r = table[hits[0]] else { aliasMiss[k0, default: 0] += 1; return nil }
+        alias[k0] = (hits[0], b[2], b[3])
+        if alias.count == 1 || alias.count % 100 == 0 { HIDProbe.add("새 칸을 옛 칸에 이음 \(alias.count)개 (예: \(String(format: "%08X", k0)) → \(String(format: "%08X", hits[0])))") }
+        r[0] = b[2]; r[1] = b[3]
+        return (hits[0], r)
     }
 
     static let b8bits: [UInt8] = [1, 2, 8, 16, 64, 128], b8names = ["A", "B", "X", "Y", "L", "R"]
