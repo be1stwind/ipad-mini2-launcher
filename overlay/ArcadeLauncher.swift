@@ -2386,11 +2386,18 @@ final class BLEPad {
         // 스틱(12/9): 왼쪽 = 십자처럼, 오른쪽 = 오락실 확대·돌리기(rup·rdown·rleft·rright)
         for i in 0..<4 { _ = decodeStick(k, i, ((Int(b[i + 2]) - Int(ref[i])) % 256 + 256) % 256) }
         let names = [("left", "right"), ("up", "down"), ("rleft", "rright"), ("rup", "rdown")]
-        for i in 2..<4 {   // 왼쪽 스틱(0·1)은 가만히 있어도 값이 흔들려 저절로 아래·왼쪽이 눌림(12/9 기록) → 오른쪽 스틱만
+        for i in 0..<4 {
             let v = stickVal[i], (neg, pos) = names[i]
             let was = stickOn[i]
-            let on = v <= -64 ? -1 : (v >= 64 ? 1 : (abs(v) < 40 ? 0 : was))   // 40~64 사이는 앞 상태 유지(떨림 막기)
-            stickOn[i] = on
+            let raw = v <= -90 ? -1 : (v >= 90 ? 1 : (abs(v) < 40 ? 0 : was))   // 40~90 사이는 앞 상태 유지(떨림 막기)
+            if stickFresh[i] {
+                if raw == stickCand[i] { stickRun[i] += 1 } else { stickCand[i] = raw; stickRun[i] = 1 }
+                if stickCand[i] != was && stickRun[i] >= (stickCand[i] == 0 ? 2 : 4) {
+                    stickOn[i] = stickCand[i]
+                    if i < 2 { HIDProbe.add("왼쪽 스틱 \(i == 0 ? "좌우" : "위아래") → \(stickOn[i]) (값 \(v), 연속 \(stickRun[i]))") }
+                }
+            }
+            let on = stickOn[i]
             if on < 0 { now.insert(neg) } else if on > 0 { now.insert(pos) }
         }
         apply(now)
@@ -2465,7 +2472,7 @@ final class BLEPad {
     func resetDecode() {
         restCandidate = [:]; neutralSince = nil
         hatCands = nil; hatLast = 0; hatZeros = 0; hatSeg = []; hatSure = -1
-        stickVal = [0, 0, 0, 0]; stickZeros = [0, 0, 0, 0]; stickOn = [0, 0, 0, 0]; backHits = [:]; backMiss = [:]
+        stickVal = [0, 0, 0, 0]; stickZeros = [0, 0, 0, 0]; stickOn = [0, 0, 0, 0]; stickCand = [0, 0, 0, 0]; stickRun = [0, 0, 0, 0]; backHits = [:]; backMiss = [:]
         btnCands = [:]; btnLast = [:]; btnZeros = [:]; btnSeg = [:]; btnSure = [:]
     }
 
@@ -2495,10 +2502,12 @@ final class BLEPad {
     var stickVotes: [UInt64: [UInt16]] = [:]
     var calibStickAxes = Set<Int>()
     var stickVal = [0, 0, 0, 0], stickZeros = [0, 0, 0, 0], stickOn = [0, 0, 0, 0]
+    var stickFresh = [true, true, true, true], stickCand = [0, 0, 0, 0], stickRun = [0, 0, 0, 0]
     var backHits: [String: Int] = [:], backMiss: [String: Int] = [:]
     static func sx(_ d: Int, _ a: Int) -> Int { let x = ((d + a) & 0xFF) ^ a; return x > 127 ? x - 256 : x }
     static func has(_ m: (UInt64, UInt64), _ a: Int) -> Bool { return a < 64 ? (m.0 >> UInt64(a)) & 1 == 1 : (m.1 >> UInt64(a - 64)) & 1 == 1 }
     func decodeStick(_ k: UInt32, _ i: Int, _ d: Int) -> Int {
+        stickFresh[i] = true
         // 누르는 중에도 「가만히」 꾸러미가 섞여 온다 → 3개 연속일 때만 가운데로
         if d == 0 { stickZeros[i] += 1; if stickZeros[i] >= BLEPad.releaseZeros { stickVal[i] = 0 }; return stickVal[i] }
         stickZeros[i] = 0
@@ -2516,7 +2525,8 @@ final class BLEPad {
             for a in 0..<128 where BLEPad.has(m, a) { xs.append(BLEPad.sx(d, a)) }
             if !xs.isEmpty { xs.sort(); stickVal[i] = xs[xs.count / 2]; return stickVal[i] }
         }
-        return stickVal[i]   // 표에 없는 칸: 짐작하지 않고 앞 값 유지(끝 ←와 →가 같은 값으로 보일 수 있음 — 맥 시험에서 반대로 읽힘)
+        stickFresh[i] = false   // 표에 없는 칸: 짐작하지 않고, 이 꾸러미는 스틱 판단에 넣지 않는다(12/9 — 앞 값을 다시 쓰던 것이 저절로 눌림의 한 원인)
+        return stickVal[i]
     }
     // 보정 한 단계가 끝나면: 칸마다 가장 많이 맞은 a 들만 남기고, 앞에 익힌 것과 겹치면 겹친 것만
     func finishStickCalib() {
