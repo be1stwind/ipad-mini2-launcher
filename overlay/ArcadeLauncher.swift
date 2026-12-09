@@ -2386,7 +2386,7 @@ final class BLEPad {
         // 스틱(12/9): 왼쪽 = 십자처럼, 오른쪽 = 오락실 확대·돌리기(rup·rdown·rleft·rright)
         for i in 0..<4 { _ = decodeStick(k, i, ((Int(b[i + 2]) - Int(ref[i])) % 256 + 256) % 256) }
         let names = [("left", "right"), ("up", "down"), ("rleft", "rright"), ("rup", "rdown")]
-        for i in 0..<4 {
+        for i in 2..<4 {   // 왼쪽 스틱(0·1)은 가만히 있어도 값이 흔들려 저절로 아래·왼쪽이 눌림(12/9 기록) → 오른쪽 스틱만
             let v = stickVal[i], (neg, pos) = names[i]
             let was = stickOn[i]
             let on = v <= -64 ? -1 : (v >= 64 ? 1 : (abs(v) < 40 ? 0 : was))   // 40~64 사이는 앞 상태 유지(떨림 막기)
@@ -2796,12 +2796,7 @@ final class BLEPad {
     }
     func hotkey(_ n: String, _ down: Bool) -> Bool {
         // 등 뒤 단추(12/9): L4 = 저장·불러오기 메뉴, R4 = 누르는 동안 빨리 감기. 게임 밖에서는 아무 일 안 함
-        if n == "L4" || n == "R4" {
-            guard let e = BLEPad.emulatorVC() else { return true }
-            if n == "R4" { e.core.gameSpeed = down ? (GameSpeed(rawValue: 2) ?? .normal) : .normal; BLEPad.toast(e, down ? "빨리 감기 ▶\u{FE0E}▶\u{FE0E}" : "보통 속도") }
-            else if down { openSaveMenu(e) }
-            return true
-        }
+        if n == "L4" || n == "R4" { return true }   // 기능 없음(12/9 대표 「따로 기능 부여하지 말아줘」)
         if !down, consumed.remove(n) != nil {
             if n == "ZR", let e = BLEPad.emulatorVC() { e.core.gameSpeed = .normal; BLEPad.toast(e, "보통 속도") }
             return true
