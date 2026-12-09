@@ -2210,12 +2210,46 @@ final class BLEProbe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
             if ch.properties.contains(.read) { p.readValue(for: ch) }
             if ch.properties.contains(.notify) || ch.properties.contains(.indicate) { p.setNotifyValue(true, for: ch) }
         }
+        if sv.uuid.uuidString == "8650", let ch = (sv.characteristics ?? []).first(where: { $0.uuid.uuidString == "8655" }) {
+            cleanTry = 0
+            sendClean(p, ch)
+        }
+    }
+
+    // v2.25(12/9): 리드조이 앱 분석 자료(Yure5 PROTOCOL.md) — 8655 에 {c:40,s:1} 을 쓰면 섞이지 않은 상태 꾸러미(A5 13 20 …)가 온다고 함. 확인 안 된 자료라 무엇이 오든 기록한다.
+    static let cleanCmd: [UInt8] = [0xA5, 0x0B, 0xCC, 0x82, 0xA1, 0x63, 0x28, 0xA1, 0x73, 0x01, 0x3F]
+    var cleanTry = 0, vendorLogged = 0
+    func sendClean(_ p: CBPeripheral, _ ch: CBCharacteristic) {
+        guard p.state == .connected else { return }
+        if Date().timeIntervalSince(BLEPad.shared.cleanLast) < 2 { return }
+        cleanTry += 1
+        let t: CBCharacteristicWriteType = ch.properties.contains(.write) ? .withResponse : .withoutResponse
+        p.writeValue(Data(BLEProbe.cleanCmd), for: ch, type: t)
+        HIDProbe.add("깨끗한 신호 켜기 명령 보냄 \(cleanTry)번째 (8655, \(t == .withResponse ? "응답 받기" : "응답 없이"))")
+        if cleanTry < 4 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let s = self else { return }
+                if Date().timeIntervalSince(BLEPad.shared.cleanLast) < 2 { return }
+                if s.cleanTry >= 3 { HIDProbe.add("깨끗한 신호 안 옴(명령 \(s.cleanTry)번) → 예전 풀이로") }
+                s.sendClean(p, ch)
+            }
+        }
+    }
+
+    func peripheral(_ p: CBPeripheral, didWriteValueFor ch: CBCharacteristic, error: Error?) {
+        HIDProbe.add("쓰기 응답 \(ch.uuid.uuidString): " + (error.map { "오류 \($0.localizedDescription)" } ?? "받음"))
     }
 
     func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
-        if ch.uuid.uuidString == "8655", let v = ch.value {
+        let cu = ch.uuid.uuidString
+        if cu == "8655" || cu == "865F", let v = ch.value {
             if !BLEPad.shared.linked { BLEPad.shared.linked = true; padID = p.identifier; ArcadePad.shared.onChange?() }
-            BLEPad.shared.feed(v)
+            let used = BLEPad.shared.feedFrame(v)
+            if (cu == "865F" || v.count != 20 || used) && vendorLogged < 60 {
+                vendorLogged += 1
+                HIDProbe.add("받음 \(cu) \(v.count)바이트\(used ? " (깨끗한 꾸러미)" : ""): " + v.prefix(24).map { String(format: "%02X", $0) }.joined(separator: " "))
+            }
+            if cu == "8655" && !used { BLEPad.shared.feed(v) }
         }
         guard HIDProbe.view != nil else { return }   // 시험 화면이 열렸을 때만 기록
         let hex = (ch.value ?? Data()).prefix(40).map { String(format: "%02X", $0) }.joined(separator: " ")
@@ -2339,6 +2373,7 @@ final class BLEPad {
 
     func feed(_ data: Data) {
         guard data.count == 20 else { return }
+        if Date().timeIntervalSince(cleanLast) < 1 { return }   // v2.25: 깨끗한 꾸러미가 오는 동안은 섞인 신호를 풀지 않는다
         let b = [UInt8](data)
         lastPacket = Date()
         if !wasActive { wasActive = true; ArcadePad.shared.onChange?() }
@@ -2402,6 +2437,50 @@ final class BLEPad {
         }
         apply(now)
         saveLearned()
+    }
+
+    // v2.25: 깨끗한 꾸러미. A5 LEN TYPE PAYLOAD CS(앞 바이트 합 낮은 8비트). TYPE 0x20/0xE0 + 15바이트 = 하위종류·단추 32비트(LE)·스틱 i16×4·트리거 2
+    var cleanLast = Date.distantPast, cleanCount = 0, stickScale = 127, cleanMask: UInt32 = 0xFFFFFFFF
+    static let cleanBits: [(Int, String)] = [(0, "A"), (1, "B"), (3, "X"), (4, "Y"), (6, "L"), (7, "R"), (8, "ZL"), (9, "ZR"), (10, "-"), (11, "+"),
+                                             (13, "L3"), (14, "R3"), (16, "up"), (17, "down"), (18, "left"), (19, "right"), (23, "L4"), (24, "R4")]
+    func feedFrame(_ data: Data) -> Bool {
+        let b = [UInt8](data)
+        guard b.count >= 4, b[0] == 0xA5 || b[0] == 0xA4 else { return false }
+        let n = Int(b[1])
+        guard n >= 4, n <= b.count else { return false }
+        var sum = 0
+        for i in 0..<(n - 1) { sum += Int(b[i]) }
+        guard UInt8(sum & 0xFF) == b[n - 1] else { return false }
+        guard b[0] == 0xA5, b[2] == 0x20 || b[2] == 0xE0, n >= 19 else { return true }   // 다른 맞는 꾸러미(명령 답 등)는 기록만
+        let mask = UInt32(b[4]) | UInt32(b[5]) << 8 | UInt32(b[6]) << 16 | UInt32(b[7]) << 24
+        var st = [0, 0, 0, 0]
+        for i in 0..<4 { st[i] = Int(Int16(bitPattern: UInt16(b[8 + i * 2]) | UInt16(b[9 + i * 2]) << 8)) }
+        feedClean(mask, st, Int(b[16]), Int(b[17]))
+        return true
+    }
+
+    func feedClean(_ mask: UInt32, _ st: [Int], _ lt: Int, _ rt: Int) {
+        cleanLast = Date(); lastPacket = cleanLast; lastKnown = cleanLast
+        cleanCount += 1
+        if cleanCount == 1 { HIDProbe.add("깨끗한 신호 받기 시작 — 섞인 풀이 대신 이것을 씀") }
+        if !wasActive { wasActive = true; ArcadePad.shared.onChange?() }
+        for v in st where abs(v) > 255 { stickScale = 32767 }
+        var now = Set<String>()
+        for (bit, nm) in BLEPad.cleanBits where mask & (UInt32(1) << UInt32(bit)) != 0 { now.insert(nm) }
+        if lt > 128 { now.insert("ZL") }
+        if rt > 128 { now.insert("ZR") }
+        // 스틱: 위 = 음수(HID·안드로이드 관례 — 반대면 위아래만 뒤집으면 됨). 끝까지의 절반이면 누름, 30% 아래면 뗌
+        let names = [("left", "right"), ("up", "down"), ("rleft", "rright"), ("rup", "rdown")]
+        for i in 0..<4 {
+            let v = st[i], on = Double(stickScale) * 0.5, off = Double(stickScale) * 0.3
+            var o = stickOn[i]
+            if Double(v) <= -on { o = -1 } else if Double(v) >= on { o = 1 } else if abs(Double(v)) < off { o = 0 }
+            if o != stickOn[i] && i < 2 { HIDProbe.add("왼쪽 스틱 \(i == 0 ? "좌우" : "위아래") → \(o) (값 \(v), 끝 \(stickScale))") }
+            stickOn[i] = o
+            if o < 0 { now.insert(names[i].0) } else if o > 0 { now.insert(names[i].1) }
+        }
+        lastRaw = [UInt8(truncatingIfNeeded: mask), UInt8(truncatingIfNeeded: mask >> 8), UInt8(truncatingIfNeeded: mask >> 16), UInt8(truncatingIfNeeded: mask >> 24)]
+        apply(now)
     }
 
     static let b8bits: [UInt8] = [1, 2, 8, 16, 64, 128], b8names = ["A", "B", "X", "Y", "L", "R"]
