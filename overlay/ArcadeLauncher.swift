@@ -856,7 +856,7 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         panel = p
         p.onClosed = { [weak self] in self?.updateHint() }
         p.show("오락실 메뉴", "", [
-            ("세이브 동기화 (노트20·안드로원)", { [weak self, weak p] in p?.close(); self?.openSync() }),
+            ("세이브 동기화 (주고받기)", { [weak self, weak p] in p?.close(); self?.openSync() }),
             ("패드 시험·보정", { [weak self, weak p] in p?.close(); self?.presentHIDTest() }),
             ("프로비넌스 원래 화면", { [weak self, weak p] in p?.close(); self?.openOriginal() }),
             ("닫기", { [weak p] in p?.close() })], back: { [weak p] in p?.close() })
@@ -3908,6 +3908,139 @@ enum EmuPlan {
     }
 }
 
+// MARK: 받는 쪽(서버) — 파일 창고만 한다. 판단은 손님이 한다(규칙 1절·3절)
+struct EmuStore {
+    var list: () -> String                                   // S·R 줄
+    var get: (_ dir: String, _ stem: String) -> Data?
+    var hasRom: (_ dir: String, _ stem: String) -> Bool
+    var put: (_ dir: String, _ stem: String, _ data: Data) throws -> Void
+}
+
+final class EmuServer {
+    let name: String, code: String, store: EmuStore
+    var focus = ""
+    var onLog: ((String) -> Void)?
+    private var tcp: Int32 = -1, udp: Int32 = -1
+    private var running = false
+
+    init(name: String, code: String, store: EmuStore) { self.name = name; self.code = code; self.store = store }
+
+    func start() -> Bool {
+        guard !running else { return true }
+        tcp = socket(AF_INET, SOCK_STREAM, 0)
+        udp = socket(AF_INET, SOCK_DGRAM, 0)
+        guard tcp >= 0, udp >= 0 else { stop(); return false }
+        var on: Int32 = 1
+        for fd in [tcp, udp] { setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size)) }
+        var a = sockaddr_in()
+        a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); a.sin_family = sa_family_t(AF_INET)
+        a.sin_port = EmuNet.port.bigEndian; a.sin_addr.s_addr = INADDR_ANY
+        for fd in [tcp, udp] {
+            let r = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+            if r != 0 { stop(); return false }
+        }
+        guard listen(tcp, 16) == 0 else { stop(); return false }
+        running = true
+        let t = tcp, u = udp
+        Thread.detachNewThread { [weak self] in
+            while true {
+                let c = accept(t, nil, nil)
+                if c < 0 { break }
+                DispatchQueue.global().async { self?.serve(c) ?? { Darwin.close(c) }() }
+            }
+        }
+        Thread.detachNewThread { [weak self] in
+            var buf = [UInt8](repeating: 0, count: 256)
+            while true {
+                var from = sockaddr_in(); var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let n = withUnsafeMutablePointer(to: &from) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(u, &buf, buf.count, 0, $0, &len) } }
+                if n < 0 { break }
+                guard let me = self, String(bytes: buf[0..<n], encoding: .utf8)?.hasPrefix("EMUSYNC1?") == true else { continue }
+                let ans = Array("EMUSYNC1!\t\(me.name)\t\(EmuNet.port)".utf8)
+                _ = withUnsafePointer(to: &from) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(u, ans, ans.count, 0, $0, len) } }
+            }
+        }
+        return true
+    }
+
+    func stop() {
+        running = false
+        if tcp >= 0 { shutdown(tcp, SHUT_RDWR); Darwin.close(tcp); tcp = -1 }
+        if udp >= 0 { shutdown(udp, SHUT_RDWR); Darwin.close(udp); udp = -1 }
+    }
+    deinit { stop() }
+
+    private func reply(_ fd: Int32, _ status: Int, _ body: Data, md5: String? = nil) {
+        let words = [200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 413: "Too Large"]
+        var h = "HTTP/1.0 \(status) \(words[status] ?? "X")\r\nContent-Type: application/octet-stream\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        if let m = md5 { h += "X-Md5: \(m)\r\n" }
+        var out = Data((h + "\r\n").utf8); out.append(body)
+        var sent = 0
+        while sent < out.count {
+            let n = out.withUnsafeBytes { (p: UnsafeRawBufferPointer) -> Int in Darwin.send(fd, p.baseAddress!.advanced(by: sent), out.count - sent, 0) }
+            if n <= 0 { break }
+            sent += n
+        }
+    }
+    private func err(_ fd: Int32, _ status: Int, _ t: String) { reply(fd, status, Data((t + "\n").utf8)) }
+
+    private func serve(_ fd: Int32) {
+        defer { Darwin.close(fd) }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        EmuNet.setTimeout(fd, 20)
+        var got = Data()
+        var buf = [UInt8](repeating: 0, count: 65536)
+        var headEnd: Range<Data.Index>? = nil
+        while headEnd == nil {
+            let n = Darwin.recv(fd, &buf, buf.count, 0)
+            if n <= 0 { return }
+            got.append(contentsOf: buf[0..<n])
+            headEnd = got.range(of: Data("\r\n\r\n".utf8))
+            if got.count > 64 * 1024 && headEnd == nil { return }
+        }
+        let headText = String(data: got.subdata(in: 0..<headEnd!.lowerBound), encoding: .utf8) ?? ""
+        var lines = headText.components(separatedBy: "\r\n")
+        let first = lines.isEmpty ? [] : lines.removeFirst().split(separator: " ").map(String.init)
+        guard first.count >= 2 else { return err(fd, 400, "요청을 못 읽음") }
+        var h: [String: String] = [:]
+        for l in lines { if let c = l.firstIndex(of: ":") { h[l[..<c].lowercased()] = l[l.index(after: c)...].trimmingCharacters(in: .whitespaces) } }
+        let method = first[0]
+        let comps = URLComponents(string: first[1])
+        let path = comps?.path ?? first[1]
+        var q: [String: String] = [:]
+        for it in comps?.queryItems ?? [] { q[it.name] = it.value ?? "" }
+        if path == "/hello" { return reply(fd, 200, Data("EMUSYNC1\t\(name)\t\(focus)".utf8)) }
+        guard h["x-code"] == code else { onLog?("코드가 틀린 요청"); return err(fd, 403, "코드가 맞지 않습니다") }
+        if path == "/list" { return reply(fd, 200, Data(store.list().utf8)) }
+        let dir = q["dir"] ?? "", stem = (q["stem"] ?? "").precomposedStringWithCanonicalMapping
+        guard EmuPlan.validName(dir), EmuPlan.validName(stem) else { return err(fd, 400, "이름이 맞지 않습니다") }
+        if path == "/get" && method == "GET" {
+            guard let d = store.get(dir, stem) else { return err(fd, 404, "세이브가 없습니다") }
+            onLog?("보냄 \(dir)/\(stem)")
+            return reply(fd, 200, d, md5: ArcadeMD5.save(d).md5)
+        }
+        if path == "/put" && method == "POST" {
+            guard let want = Int(h["content-length"] ?? "") else { return err(fd, 400, "본문 길이가 없습니다") }
+            guard want <= 4 * 1024 * 1024 else { return err(fd, 413, "4MB 를 넘습니다") }
+            var body = got.subdata(in: headEnd!.upperBound..<got.count)
+            while body.count < want {
+                let n = Darwin.recv(fd, &buf, buf.count, 0)
+                if n <= 0 { break }
+                body.append(contentsOf: buf[0..<n])
+            }
+            guard body.count == want else { return err(fd, 400, "본문이 덜 왔습니다") }
+            let m = ArcadeMD5.save(body)
+            guard !m.empty else { return err(fd, 400, "빈 세이브라 받지 않습니다") }
+            guard store.hasRom(dir, stem) else { return err(fd, 409, "이 기기에 그 게임 롬이 없습니다") }
+            do { try store.put(dir, stem, body) } catch { return err(fd, 400, "저장 못 함") }
+            onLog?("받음 \(dir)/\(stem)")
+            return reply(fd, 200, Data(m.md5.utf8), md5: m.md5)
+        }
+        err(fd, 404, "없는 요청입니다")
+    }
+}
+
 // MARK: - 공통 꾸밈(12/9 대표 「인터페이스 디자인도 다 통일시켜줘」) — 모든 창이 같은 판·같은 고른 칸·같은 안내 줄
 // 판 = 검은 남색 + 흰 테두리 2 + 모서리 18, 제목 = 금색 굵게 24, 고른 칸 = 초록 + 검은 글씨 + 흰 테두리 3(시작 단추와 같음), 안 고른 칸 = 옅은 흰색 + 흰 글씨
 
@@ -4002,7 +4135,7 @@ final class ArcadePanel: UIView, ArcadePadTarget {
         body.font = big ? UIFont.monospacedDigitSystemFont(ofSize: 44, weight: .bold) : UIFont.systemFont(ofSize: 19)
         body.textColor = .white
         body.textAlignment = big ? .center : .left
-        let maxH: CGFloat = 660
+        let maxH: CGFloat = 720
         let fixed = 20 + 34 + 14 + 16 + itemsH + 14 + 36
         let want = text.isEmpty ? 0 : ceil(body.sizeThatFits(CGSize(width: W - pad * 2, height: 9999)).height) + 4
         let bodyH = min(want, maxH - fixed)
@@ -4168,16 +4301,61 @@ final class ArcadeSync {
     }
 
     func ui(_ f: @escaping () -> Void) { DispatchQueue.main.async { [weak self] in if self?.stopped == false { f() } } }
-    func end() { stopped = true; panel.close() }
+    func end() { stopped = true; server?.stop(); server = nil; panel.close() }
+
+    // 받는 쪽(서버): 주소·코드를 띄우고 상대(노트20·안드로원·다른 아이패드)가 찾아오길 기다린다
+    var server: EmuServer?
+    var serverLog: [String] = []
+    static var myCode: String {
+        if let c = UserDefaults.standard.string(forKey: "arcade.sync.mycode"), c.count == 6 { return c }
+        let c = String(Int.random(in: 100000...999999))
+        UserDefaults.standard.set(c, forKey: "arcade.sync.mycode")
+        return c
+    }
+    func serve(onlyThis: Bool) {
+        let roms = mine
+        func has(_ d: String, _ st: String) -> Bool { return roms.contains { $0.dir == d && $0.stem == st } }
+        let store = EmuStore(list: {
+            var lines: [String] = []
+            for m in roms where EmuPlan.validName(m.stem) {
+                lines.append("R\t\(m.dir)\t\(m.stem)")
+                if let u = ArcadeSync.saveFile(m.stem), let i = ArcadeSync.info(u) {
+                    lines.append("S\t\(m.dir)\t\(m.stem)\t\(i.size)\t\(i.md5)\t\(Int(i.mtime))\t\(i.empty ? 1 : 0)")
+                }
+            }
+            return lines.joined(separator: "\n") + "\n"
+        }, get: { d, st in
+            guard has(d, st), let u = ArcadeSync.saveFile(st) else { return nil }
+            return try? Data(contentsOf: u)
+        }, hasRom: { d, st in has(d, st) }, put: { _, st, data in try ArcadeSync.writeLocal(st, data) })
+        let srv = EmuServer(name: "아이패드", code: ArcadeSync.myCode, store: store)
+        if onlyThis, let f = only.first { srv.focus = "\(f.dir)/\(f.stem)" }
+        guard srv.start() else { fail("받는 쪽을 못 켰습니다", "47401 번 자리를 열지 못했습니다. 앱을 껐다 켠 뒤 다시 해 주세요."); return }
+        server = srv
+        serverLog = []
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
+        srv.onLog = { [weak self] t in self?.ui { self?.serverLog.append(f.string(from: Date()) + "  " + t); self?.serveScreen(onlyThis) } }
+        HIDProbe.add("받는 쪽 켬 \(EmuNet.wifi()?.ip ?? "?") 집중 「\(srv.focus)」")
+        serveScreen(onlyThis)
+    }
+    func serveScreen(_ onlyThis: Bool) {
+        let ip = EmuNet.wifi()?.ip ?? "(와이파이 주소 모름)"
+        var text = "이 아이패드 주소  \(ip):\(EmuNet.port)\n코드  \(ArcadeSync.myCode)\n상대 기기에서 찾아가기(서로 맞추기·보내는 쪽)를 고르세요. 이 화면을 켜 두는 동안만 받습니다."
+        if onlyThis { text += "\n이 게임만: \(onlyTitle)" }
+        text += "\n\n" + (serverLog.isEmpty ? "기다리는 중…" : serverLog.suffix(8).joined(separator: "\n"))
+        panel.show("받는 쪽 · 켜짐", text, [("끄기", { [weak self] in self?.server?.stop(); self?.server = nil; self?.start() })],
+                   back: { [weak self] in self?.server?.stop(); self?.server = nil; self?.start() })
+    }
 
     // 1) 첫 메뉴
     func start() {
-        if ArcadeSync.code.count != 6 { askCode(then: { [weak self] in self?.start() }); return }
         let where_ = ArcadeSync.savedHost.isEmpty ? "아직 모름(찾아서 붙습니다)" : "\(ArcadeSync.savedPeer.isEmpty ? "상대" : ArcadeSync.savedPeer) · \(ArcadeSync.savedHost)"
-        let text = "노트20·안드로원에서 「받는 쪽」을 켜 두고 같은 와이파이에서 고르세요.\n코드 \(ArcadeSync.code) · 상대 \(where_)\n세이브(배터리 저장)만 옮기고, 상태 저장은 옮기지 않습니다."
-        var list: [(String, () -> Void)] = [("서로 맞추기 · 전부", { [weak self] in self?.find(push: false, onlyThis: false) })]
-        if !only.isEmpty { list.append(("서로 맞추기 · 이 게임만 (\(onlyTitle))", { [weak self] in self?.find(push: false, onlyThis: true) })) }
-        list += [("보내는 쪽 · 이 기기 세이브로 상대를 덮기", { [weak self] in self?.find(push: true, onlyThis: false) }),
+        let text = "찾아가기 = 상대가 「받는 쪽」을 켜 둠 · 코드 \(ArcadeSync.code) · 상대 \(where_)\n세이브(배터리 저장)만 주고받고, 상태 저장은 옮기지 않습니다."
+        var list: [(String, () -> Void)] = [("받는 쪽 켜기 · 상대가 이 아이패드로 찾아옴", { [weak self] in self?.serve(onlyThis: false) })]
+        if !only.isEmpty { list.append(("받는 쪽 켜기 · 이 게임만 (\(onlyTitle))", { [weak self] in self?.serve(onlyThis: true) })) }
+        list.append(("찾아가기 · 서로 맞추기 · 전부", { [weak self] in self?.find(push: false, onlyThis: false) }))
+        if !only.isEmpty { list.append(("찾아가기 · 서로 맞추기 · 이 게임만", { [weak self] in self?.find(push: false, onlyThis: true) })) }
+        list += [("찾아가기 · 보내는 쪽 (이 기기 세이브로 상대를 덮기)", { [weak self] in self?.find(push: true, onlyThis: false) }),
                  ("코드 다시 적기", { [weak self] in self?.askCode(then: { self?.start() }) }),
                  ("주소 직접 적기", { [weak self] in self?.askAddress() }),
                  ("닫기", { [weak self] in self?.end() })]
@@ -4206,7 +4384,7 @@ final class ArcadeSync {
             ArcadeSync.code = v
             then()
             _ = self
-        }, back: { [weak self] in if ArcadeSync.code.count == 6 { self?.start() } else { self?.end() } })
+        }, back: { [weak self] in self?.start() })
     }
     func askAddress() {
         keypad("상대 주소(예 192.168.0.12)", ArcadeSync.savedHost, dots: true, limit: 15, focus: 0, done: { [weak self] v in
@@ -4222,6 +4400,7 @@ final class ArcadeSync {
 
     // 2) 상대 찾기: 저장한 주소 → UDP 방송 → /24 두드리기 → 주소 직접
     func find(push: Bool, onlyThis: Bool) {
+        if ArcadeSync.code.count != 6 { askCode(then: { [weak self] in self?.find(push: push, onlyThis: onlyThis) }); return }
         busy("상대 기기를 찾는 중입니다…")
         q.async { [weak self] in
             guard let self = self else { return }
