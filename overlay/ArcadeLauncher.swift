@@ -598,6 +598,14 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
         CATransaction.commit()
         shelf.frame = CGRect(x: 0, y: box.maxY + 4, width: w, height: ArcadeLayout.shelfHeight - ArcadeLayout.hintHeight - 4)
         shelf.contentInset = UIEdgeInsets(top: 0, left: w / 2 - ArcadeLayout.coverMinW / 2, bottom: 0, right: w / 2 - ArcadeLayout.coverMinW / 2)
+        // 12/10 대표 「선택은 마지막 게임인데 리스트는 첫 케이스가 중앙에 왼쪽이 비게 나와」: 처음 목록을 채울 땐 표지 줄 크기가 0이라 가운데 맞춤이 안 먹음 → 크기가 정해진 뒤 다시 맞춤
+        if shelf.bounds.width > 0, shelf.bounds.width != shelfCenteredW, !entries.isEmpty {
+            shelfCenteredW = shelf.bounds.width
+            shelf.layoutIfNeeded()
+            if vcur < midBase || vcur >= midBase + entries.count || vcur % entries.count != current { vcur = midBase + current }
+            centerOn(vcur, animated: false)
+            for case let c as ArcadeCoverCell in shelf.visibleCells { if let ip = shelf.indexPath(for: c) { c.setChosen(ip.item == vcur) } }
+        }
         hintLabel.frame = CGRect(x: 20, y: h - ArcadeLayout.hintHeight, width: w - 40, height: ArcadeLayout.hintHeight - 4)
         hintBar.frame = CGRect(x: 18, y: h - ArcadeLayout.hintHeight - 4, width: w - 36, height: ArcadeLayout.hintHeight)
         hintBar.setNeedsLayout()
@@ -800,10 +808,11 @@ final class ArcadeViewController: UIViewController, UICollectionViewDataSource, 
     }
 
     // 12/10 대표 「리스트의 왼쪽이 비어있으면 안된다」: 같은 목록을 여러 벌 이어 붙여 둥글게 돈다. vcur = 보이는 칸 번호, current = 게임 번호(vcur % 개수)
-    var vcur = 0
+    var vcur = 0, shelfCenteredW: CGFloat = 0
     var copies: Int { return entries.isEmpty ? 0 : (entries.count >= 12 ? 5 : 15) }
     var midBase: Int { return entries.count * (copies / 2) }
     func centerOn(_ item: Int, animated: Bool) {
+        guard shelf.bounds.width > 0 else { return }
         guard let a = shelf.collectionViewLayout.layoutAttributesForItem(at: IndexPath(item: item, section: 0)) else { return }
         shelf.setContentOffset(CGPoint(x: a.center.x - shelf.bounds.width / 2, y: 0), animated: animated)
     }
