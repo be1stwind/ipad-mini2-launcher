@@ -2520,9 +2520,9 @@ final class BLEPad {
 
     // v2.25(12/10): 노트20에 짝지은 뒤 왼쪽 스틱 가운데 값(2·3 바이트)이 바뀌고 그 탓에 칸 번호 뒤 두 바이트(18·19)도 바뀌어 표가 하나도 안 맞았다.
     // 앞 두 바이트(0·1)와 가만히 값 4~10 바이트는 그대로라(실측 9,968개 중 9,650개 하나로 짝지어짐), 처음 보는 칸을 옛 칸에 이어 붙이고 왼쪽 스틱 가운데만 새 값으로 쓴다.
-    var alias: [UInt32: (UInt32, UInt8, UInt8)] = [:], byB01: [UInt16: [UInt32]] = [:], aliasMiss: [UInt32: Int] = [:]
+    var alias: [UInt32: (UInt32, UInt8, UInt8)] = [:], aliasSeen: [UInt32: [UInt16: Int]] = [:], byB01: [UInt16: [UInt32]] = [:], aliasMiss: [UInt32: Int] = [:]
     func resolveAlias(_ k0: UInt32, _ b: [UInt8]) -> (UInt32, [UInt8])? {
-        if let a = alias[k0], var r = table[a.0] { r[0] = a.1; r[1] = a.2; return (a.0, r) }
+        if let a = alias[k0], var r = table[a.0] { let n = aliasNeutral(k0, b); r[0] = n.0; r[1] = n.1; return (a.0, r) }
         if aliasMiss[k0, default: 0] > 40 { return nil }
         if byB01.isEmpty { for kk in table.keys { byB01[UInt16(kk >> 16), default: []].append(kk) } }
         let hits = (byB01[UInt16(k0 >> 16)] ?? []).filter { kk in
@@ -2532,9 +2532,21 @@ final class BLEPad {
         }
         guard hits.count == 1, var r = table[hits[0]] else { aliasMiss[k0, default: 0] += 1; return nil }
         alias[k0] = (hits[0], b[2], b[3])
+        let n = aliasNeutral(k0, b)
         if alias.count == 1 || alias.count % 100 == 0 { HIDProbe.add("새 칸을 옛 칸에 이음 \(alias.count)개 (예: \(String(format: "%08X", k0)) → \(String(format: "%08X", hits[0])))") }
-        r[0] = b[2]; r[1] = b[3]
+        r[0] = n.0; r[1] = n.1
         return (hits[0], r)
+    }
+    // 12/10 10:05 대표 「좌우로 자기 마음대로 움직임」: 처음 본 꾸러미의 왼스틱 값을 가운데로 삼았더니, 그때 스틱을 밀고 있던 칸은 손을 떼면 저절로 밀림.
+    // → 칸마다 가장 많이 본 값(두 번 넘게 본 것)을 가운데로 삼고, 그 전까지는 이 꾸러미 값을 가운데로 봐서 왼스틱을 0으로 둔다.
+    func aliasNeutral(_ k0: UInt32, _ b: [UInt8]) -> (UInt8, UInt8) {
+        let v = UInt16(b[2]) << 8 | UInt16(b[3])
+        var m = aliasSeen[k0] ?? [:]
+        m[v, default: 0] += 1
+        if m.count > 8, let low = m.min(by: { $0.value < $1.value })?.key, low != v { m[low] = nil }
+        aliasSeen[k0] = m
+        guard let best = m.max(by: { $0.value < $1.value }), best.value >= 2 else { return (b[2], b[3]) }
+        return (UInt8(best.key >> 8), UInt8(best.key & 0xFF))
     }
 
     static let b8bits: [UInt8] = [1, 2, 8, 16, 64, 128], b8names = ["A", "B", "X", "Y", "L", "R"]
