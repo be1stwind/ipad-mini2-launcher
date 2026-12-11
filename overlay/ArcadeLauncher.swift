@@ -2531,7 +2531,7 @@ final class BLEPad {
     // 앞 두 바이트(0·1)와 가만히 값 4~10 바이트는 그대로라(실측 9,968개 중 9,650개 하나로 짝지어짐), 처음 보는 칸을 옛 칸에 이어 붙이고 왼쪽 스틱 가운데만 새 값으로 쓴다.
     var alias: [UInt32: (UInt32, UInt8, UInt8)] = [:], aliasSeen: [UInt32: [UInt16: Int]] = [:], byB01: [UInt16: [UInt32]] = [:], aliasMiss: [UInt32: Int] = [:]
     func resolveAlias(_ k0: UInt32, _ b: [UInt8]) -> (UInt32, [UInt8])? {
-        if let a = alias[k0], var r = table[a.0] { let n = aliasNeutral(k0, b); r[0] = n.0; r[1] = n.1; return (a.0, r) }
+        if let a = alias[k0], let r = table[a.0] { return (a.0, r) }
         if aliasMiss[k0, default: 0] > 40 { return nil }
         if byB01.isEmpty { for kk in table.keys { byB01[UInt16(kk >> 16), default: []].append(kk) } }
         let hits = (byB01[UInt16(k0 >> 16)] ?? []).filter { kk in
@@ -2539,12 +2539,31 @@ final class BLEPad {
             for i in 2..<9 where r[i] != b[i + 2] { return false }
             return true
         }
-        guard hits.count == 1, var r = table[hits[0]] else { aliasMiss[k0, default: 0] += 1; return nil }
+        guard hits.count == 1, let r = table[hits[0]] else { aliasMiss[k0, default: 0] += 1; return nil }
         alias[k0] = (hits[0], b[2], b[3])
-        let n = aliasNeutral(k0, b)
+        seedStickA(k0, hits[0], r)
         if alias.count == 1 || alias.count % 100 == 0 { HIDProbe.add("새 칸을 옛 칸에 이음 \(alias.count)개 (예: \(String(format: "%08X", k0)) → \(String(format: "%08X", hits[0])))") }
-        r[0] = n.0; r[1] = n.1
         return (hits[0], r)
+    }
+    // 12/11 13:20 대표 「좌스틱 아예 안먹는데?」: 칸마다 가운데를 새로 배우게 했더니 앱을 켤 때마다 처음부터 배워 그동안 왼스틱이 0.
+    // 기록 3만 6천 꾸러미로 다시 보니 새 짝짓기 뒤 왼스틱 좌우 가운데는 칸마다 다른 게 아니라 늘 −8(448칸 중 441칸), 위아래는 ±3 안쪽.
+    // → 옛 표의 가운데를 그대로 쓰고(풀면 −8 이 나와 ±30 안쪽이라 가운데로 읽힘), 스틱 a 를 모르는 칸은 기록에서 본 가운데 값으로 a 를 정한다.
+    static let aliasRestHex = "00309a7bc8870066d0b451e7009e446eb1e300eeed6d8b6b018b0a536f5a01feaa03978702c5d23757f3040f09861492042f378e0f1e04653ba46fc8064034c6031c0641d6b972b60724dc9af08d07457b44b7310770adcd7f3a082aa47e03a70830efea1cdd088278e882b609b7eea536970a2560dcaa640a354b1c8a030a413aeb8f430ae16e797fc80b159e7d8a430b17d83844790b209dd581120baf4b9cb1700bcf9c7a48450bfbcddd1cfb0c0b772e0d9c0c1432476c1b0ce7bbe4129b0d688746284f0d9ccc47834c0dc06dadf2d80e7b32c72e200f8ac8b01664114cec2254c511c473b0f24411e203883bce11fbb14bf8a11318bd65d37b13bed75e5fb615bc5e5dc0dd15c61e3d6ef1164eb286497816c5a880558916d5d1db17d616dec3e8b5d117b056f9825317fe2318e609181f185871e11a1ed9b2830e1a8bfccaafd31a8ffa9c5a0d1adc7ebd70391b0b552173161b5b33d4b1dd1b98dbf4d3191cd15a5b7b751d4d2b12d9ca1d8599bfc2101e6a1abb62c71eb01b146ab41fd493c0558c1fe885c94224202be49e9bd120bab8904ff5215dd034762121ffd8b86c1c2226511b772924ad591f90c4255de21f933b261e7bc4814b26239d55d3c5263b0d7d907426f76e65e2f827fdde9d53492829406278112958b8882b0f29b8625f47e429d9808c443b2a1dd2b7b4f42adc77ae6ea32bef21138b352c33be2d814d2c66f370751b2dc6eded78ab2df1f8a81bdf2e33ae857c8c2ebd5f32c9f52f98a68142f82febf828ed7a2ff3b7cea63630c770e442d6310281438cb63272645e6f4732e0f0a4489632ec3f22d0a932ecaa8366ca3355726743b634337d45d24d360cac02ebb836350706a054371c993f0cad3771d561944337f41cbad794381bcb5c2e533846facb5be9386688909fd9392d7c938434396a145695d83b354ef520cf3b566a63b3383b5bbfe2547d3c19e769aa1e3c98edadf0183d5acf5a11203d9b2f8a53753e562f0a20763ed458f8071e3ef7a2ffc3c43fa9c02ca9ea4189370e8633429b36c962bc443cb4067c654573f16b110445f39f37302146a79efdef4c46d31659eca647b37c8aa98e47e5c22f7a4a4815c24a21dc481e0b7cc990484855a115eb486e7c0a768f48dbc0ac91a248fede1dc97049bc7f42a1da4a107dc57b7b4a29633834644a515edd6e894a757466fa0e4ac3fc4a88ce4ad018d881074bceb551175e4bd8ea2362184bf2587880a94c48c42e886b4cb481c372d94f6cc1e3862f4fd7044e4fdb52b468608f8352cb2d0d746252f9f6a97df853a5b5d10ad85433f1ebaf2a54af13806fc654dc89476e7d564389c7308256697e0d130d56bd310b174e56c8a1e0deea57075fb2af5d580f9cfa9a095838c631b1e1585ceb6cd0a8597741a3d1f659863446086e59fd35918eee5a3b7a8b5e1c5adbfe4d160a5b4c97be20515b6cbaab56d55d1e66e15e295d4a6c621d455edd0f7a8c885fcd9014b6c4601163b85c07601929175a2a60f6fa4b231061cd0dfdf57d625e65b9c7f762750e55080864bbac82a8df64fada9b4f896509df7233006602f571900066d88d3d8fd06763eca252cf690414d623b86942d3e0820c69b779af2fb769d4ba2b0e8b69d85cdad0366a19c4aee9726a1dca3340aa6a240651bfab6a8a452962006c9d1501f1c06e3ebeadd3656e54e3f8ea107069ebec900270c911fbb6317105b3503228710ea3d8820b71c8cab37ac472e554f6648872e77531405b72fb06d1b22573d27fc27ed877642d8da05d776588105a3f77730cd2698978353c6a1976785a3390b5c379e5f96f2f3c7ade426f2cf57b027e8d3f087b72e378639b7e8ac766dd8e7feb2c42e356831667b6e11284629fd2513184acf5f1bfef85da62725caa86072519c80688033fa2ceb3883d5d350e30885a4e758f3b89151b9479098942117b76838958c569dd8589e4712b7ddb8a10b3d0c0cd8a418fba90ab8a619297a4168a8aad1d876a8ab235118d2b8b48e41eec1a8b725277d31c8beae8a043148c074d9d722c8e35c5e944268ea7c163834c8ed8f42624498f2cafca9b9b8fc22ec58a939103a559b2279301c9e7a1d19310bcaadb9c940383c8af4794b4820f4c5896ed05099b1397e9cbdc7a45984865392f1f997fd573f1289a3b0bfcc8509b5a4af3a6d09c96487068049cfd519b12ec9f5653a0af389f5e0ad3c690a3a338c898aea542f227420aa6e9412362f4a71874e6f2a6a7de66611e6aa82894961056a839a07c666ba9012cc2c054a902d3604174a9c586916759a9e927968969a9e99619a1f6aa0302cf81acaa17d4b69b39aa68ad4d176aab1d0ffade4cab57605c5e72ab5efb845105abbc1c3ab5eaabf295c1d822ac2e46718540ac6b1581adceac766b2cd53bacb3f4a68515ad084d1de853ad6de9f79acaad82f7256718ade952f756b7afb3398f6aecb1d8b74ea1dcb1eea75660cfb25326c1f791b318f2a7e5a1b3ec243ef002b47e973e83fab4bd6937d236b50183489001b5a86bacbdf3b6c90987437cb722203c34f9b75933107029b7e3fecd7edab80a61b39f2cb81b3ceaf347b919ff027196b9c3dff238deb9e9e579e238b9ea5476f736ba2287c623fdbbe9e03a7ee8bd6a5c5a9076bd6bfb04c3d4bf64af4a7496c1f38c92c636c1f9c8306815c2f049274e4cc4a138487968c50c30c441fdc6e548f079b3c6f8599f2b15c73cab4c4948c7a8e29f2e8cc7aa05897cf3c7f97669042bc801a8006369c808b2877862c842fd85717ac84aef6a420cc890e82010b7c8a1d15b0116c93e3e6d025fca28a6c338e6ca329094c519cad846f1b42fcaea3d2523cbcbb56d2da0c0cc7ed9dfc2edccd676e96bcccd08e6216320cdf204ce5435ced817feaf25cf54abcc7910d0288c12cf60d0c649a7f1e3d0fec6b1223bd25ccc3293d4d2d2004c3500d2de21933e3ed5af44651518d5b3567960dad666cd5d6e4fd67be09c6afed68e07867841d6bbc2af2be9d6f25bb4bb54d75e5db50755d7a8bb645596d7ed941602f9d80119ffc7abd8068e9530f3d8ae27167b0cd902b2c6230cdae1792f7e18daea00cc65c8db0e2599f21bdb2dc7e6d526db431f9256c2db4f0751e55cdc1569b72f37dca61d150303dcc728407193dd8d4726317cdef48ec19082e0f8177ebd12e188a7d6eeafe2e8b6898e73e495b4865452e50220bc70b1e5a7f02452fde5a8b207573ae5eb78682319e7484f9a224ce7b79afb0835e7c8ff822ebde854fd055e08e8668b3c373ce8ebceb50b47e8f504b5e3f1e94bb1cb307ae9c8cfda51e0e9f962dfafddea23da1bb4c6ea3fb8080b38ea781f125feceaad75b1b1b5eb0fbde512b6ebc508507257ecce4a73e4ddedb1d5e1d402ee41dc1aab27eed3ce51a7a2ef3b43289305efcaa60186eaefcf44eed452f04692176124f0e8ee25f585f1d4d9329da6f310954182bbf3ceb084af56f58a64de7608f60aa4fef5baf6152799d931f627db745fd3f716698e5b71f8c403502003f914257ff5f8f91ca9d76cf8f936f07ec592f994b94f83d7f998e173a009fa0ab9cfe6cafa3429979d1cfa45e6a105f5fa712641a12afabda5d98317fb813a6bf11dfb88706485d1fba6ccb2793cfbd601832ef7fbe6e5f904b1fbec50748103fbf812d75e3afc60bf622fe4fc99a1537d3bfca9406cddd7fdae9340bc3afe098f3a6e01fe261a3b1ae9fe66eaa3d11afeed28c00ae5feee6ee52133fef09699cb0bff26526eb1b3ff31f76ed3c7ffa32ea9c714"
+    var aliasRest: [UInt32: UInt8] = [:]
+    func seedStickA(_ k0: UInt32, _ old: UInt32, _ r: [UInt8]) {
+        if aliasRest.isEmpty {
+            let u = [UInt8](BLEPad.aliasRestHex.utf8)
+            func nib(_ c: UInt8) -> UInt8 { return c >= 97 ? c - 87 : (c >= 65 ? c - 55 : c - 48) }
+            func by(_ i: Int) -> UInt8 { return nib(u[i]) << 4 | nib(u[i + 1]) }
+            var i = 0
+            while i + 12 <= u.count { aliasRest[BLEPad.key(by(i), by(i + 2), by(i + 4), by(i + 6))] = by(i + 8); i += 12 }
+        }
+        let sk = BLEPad.bkey(old, 2)
+        guard stickA[sk] == nil, let x = aliasRest[k0] else { return }
+        let d0 = (Int(x) - Int(r[0]) + 256) % 256
+        var m: (UInt64, UInt64) = (0, 0)
+        for a in 0..<128 where BLEPad.sx(d0, a) == -8 { if a < 64 { m.0 |= 1 << UInt64(a) } else { m.1 |= 1 << UInt64(a - 64) } }
+        if m.0 | m.1 != 0 { stickA[sk] = m }
     }
     // 12/10 10:05 대표 「좌우로 자기 마음대로 움직임」: 처음 본 꾸러미의 왼스틱 값을 가운데로 삼았더니, 그때 스틱을 밀고 있던 칸은 손을 떼면 저절로 밀림.
     // → 칸마다 가장 많이 본 값(두 번 넘게 본 것)을 가운데로 삼고, 그 전까지는 이 꾸러미 값을 가운데로 봐서 왼스틱을 0으로 둔다.
